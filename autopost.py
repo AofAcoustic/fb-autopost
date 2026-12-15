@@ -73,13 +73,38 @@ def fit_for_facebook(image: bytes, name: str) -> tuple[bytes, str]:
     return buf.getvalue(), Path(name).stem + ".jpg"
 
 
+def drop_deleted(log: list[dict]) -> list[dict]:
+    """เอาโพสต์ที่ถูกลบบน Facebook ออกจากบันทึก ช่วงเวลาและรูปนั้นจะว่างให้ตั้งใหม่ได้
+    เช็กเฉพาะโพสต์ที่ยังไม่ถึงเวลา หรือเพิ่งโพสต์ไม่เกิน 3 วัน"""
+    import facebook
+
+    if not os.getenv("FB_PAGE_TOKEN"):
+        return log
+    recent = now() - timedelta(days=3)
+    keep, dropped = [], []
+    for r in log:
+        if datetime.fromisoformat(r["publish_at_local"]) >= recent:
+            ids = [i for i in (r.get("post_id"), r.get("photo_id")) if i]
+            if ids and any(facebook.exists(i) is False for i in ids):
+                dropped.append(r)
+                continue
+        keep.append(r)
+    if dropped:
+        save_log(keep)
+        print(f"🗑️ พบ {len(dropped)} โพสต์ที่ถูกลบบน Facebook — เอาออกจากบันทึกแล้ว "
+              "(รูปพวกนี้ถ้าย้ายกลับ Inbox จะถูกตั้งโพสต์ใหม่ได้)")
+        for r in dropped:
+            print(f"   - {r['filename']} ({r['publish_at_local'][:16].replace('T', ' ')})")
+    return keep
+
+
 def cmd_schedule(dry_run: bool) -> None:
     import ai
     import facebook
     import images
     import watermark
 
-    log = load_log()
+    log = drop_deleted(load_log())
     slots = timing.next_window(now(), POSTS_PER_DAY, measured(log), days=SCHEDULE_DAYS)
     taken = [datetime.fromisoformat(r["publish_at_local"]) for r in log]
     slots = [(dt, why) for dt, why in slots

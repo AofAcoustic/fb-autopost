@@ -63,6 +63,23 @@ def schedule_photo(image: bytes, filename: str, caption: str, publish_at: int) -
     return _check(r)  # {"id": photo_id, "post_id": ...}
 
 
+def exists(object_id: str) -> bool | None:
+    """โพสต์/รูปนี้ยังอยู่บน Facebook ไหม (None = เช็กไม่ได้ เช่น เน็ตหรือ token มีปัญหา)"""
+    try:
+        r = requests.get(f"{GRAPH}/{object_id}", params={"fields": "id",
+                         "access_token": os.environ["FB_PAGE_TOKEN"]}, timeout=30)
+        body = r.json()
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+    if r.status_code == 200 and "error" not in body:
+        return True
+    err = body.get("error", {})
+    # code 100 + subcode 33 = object ไม่มีแล้ว (ถูกลบ)
+    if err.get("code") == 100 and (err.get("error_subcode") == 33 or "does not exist" in err.get("message", "")):
+        return False
+    return None
+
+
 def get_stats(object_id: str, is_post: bool = True, comment_limit: int = 25) -> dict:
     """ยอด reaction / comment / share และข้อความคอมเมนต์ (shares มีเฉพาะ object ที่เป็นโพสต์)"""
     fields = (
