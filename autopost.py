@@ -77,6 +77,7 @@ def cmd_schedule(dry_run: bool) -> None:
     import ai
     import facebook
     import images
+    import watermark
 
     log = load_log()
     slots = timing.next_window(now(), POSTS_PER_DAY, measured(log), days=SCHEDULE_DAYS)
@@ -120,7 +121,10 @@ def cmd_schedule(dry_run: bool) -> None:
             if dry_run:
                 failures, si = 0, si + 1
                 continue
-            image, name = fit_for_facebook(raw, f["name"])
+            name = f["name"]
+            if watermark.enabled():
+                raw, name = watermark.apply(raw), Path(name).stem + ".jpg"
+            image, name = fit_for_facebook(raw, name)
             fb = facebook.schedule_photo(image, name, caption, int(dt.timestamp()))
             failures, si = 0, si + 1
         except facebook.FacebookError as e:

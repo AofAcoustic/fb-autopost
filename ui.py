@@ -279,7 +279,7 @@ with tab_insights:
 ENV_PATH = ROOT / ".env"
 
 
-ALLOW_EMPTY = {"AI_DISCLOSURE"}
+ALLOW_EMPTY = {"AI_DISCLOSURE", "WATERMARK_TEXT", "WATERMARK_LOGO"}
 
 
 def save_env(values: dict[str, str]) -> None:
@@ -510,5 +510,53 @@ with tab_setup:
                           "POST_LANGUAGE": lang})
                 st.session_state["setup_msg"] = "บันทึกตัวเลือกแล้ว"
                 st.rerun()
+
+    # 5) ลายน้ำ
+    import watermark
+    wm = watermark.settings()
+    with st.expander("5. ลายน้ำ" + (" ✅" if watermark.enabled(wm) else " (ปิดอยู่)")):
+        st.caption("ใส่ข้อความหรือโลโก้ลงภาพตอนโพสต์ — ภาพต้นฉบับในโฟลเดอร์ไม่ถูกแก้")
+        logo_path = ROOT / "watermark_logo.png"
+        with st.form("f_wm"):
+            wtext = st.text_input("ข้อความลายน้ำ (เว้นว่าง = ไม่ใส่)", wm["text"], placeholder="@yourpage")
+            up = st.file_uploader("หรืออัปโหลดโลโก้ .png พื้นใส (ถ้ามีโลโก้ จะใช้แทนข้อความ)", type=["png"])
+            c1, c2 = st.columns(2)
+            wpos = c1.selectbox("ตำแหน่ง", watermark.POSITIONS, index=watermark.POSITIONS.index(wm["position"]),
+                                format_func=lambda p: {"bottom-right": "ขวาล่าง", "bottom-left": "ซ้ายล่าง",
+                                                       "bottom-center": "กลางล่าง", "top-right": "ขวาบน",
+                                                       "top-left": "ซ้ายบน", "center": "กลางภาพ"}[p])
+            wop = c2.slider("ความทึบ (%)", 10, 100, int(wm["opacity"] * 100))
+            wsize = st.slider("ขนาด (% ของความกว้างภาพ)", 2, 40, int(round(wm["size"] * 100)),
+                              help="ข้อความประมาณ 3-5, โลโก้ประมาณ 10-20")
+            b1, b2 = st.columns(2)
+            wsave = b1.form_submit_button("💾 บันทึก", type="primary")
+            woff = b2.form_submit_button("🚫 ปิดลายน้ำ")
+        if wsave:
+            vals = {"WATERMARK_TEXT": wtext, "WATERMARK_POSITION": wpos,
+                    "WATERMARK_OPACITY": str(wop), "WATERMARK_SIZE": str(wsize)}
+            if up is not None:
+                logo_path.write_bytes(up.getvalue())
+                vals["WATERMARK_LOGO"] = logo_path.name
+            save_env(vals)
+            st.session_state["setup_msg"] = "บันทึกลายน้ำแล้ว"
+            st.rerun()
+        if woff:
+            logo_path.unlink(missing_ok=True)
+            save_env({"WATERMARK_TEXT": "", "WATERMARK_LOGO": ""})
+            st.session_state["setup_msg"] = "ปิดลายน้ำแล้ว"
+            st.rerun()
+        if wm["logo"]:
+            st.caption(f"ใช้โลโก้: {Path(wm['logo']).name}")
+        if watermark.enabled(wm):
+            import images as _images
+            sample = _images.list_inbox(1) if _images.ready() else []
+            if sample:
+                try:
+                    st.image(watermark.apply(_images.read(sample[0]["id"]), wm),
+                             caption=f"ตัวอย่างกับ {sample[0]['name']}", width=360)
+                except Exception as e:  # noqa: BLE001
+                    st.warning(f"ทำตัวอย่างไม่ได้: {e}")
+            else:
+                st.caption("ใส่รูปใน Inbox สักรูปเพื่อดูตัวอย่าง")
 
     st.caption("ถ้าจะให้ GitHub Actions รันเองทุกวันด้วย ต้องใส่ค่าเดียวกันใน GitHub → Settings → Secrets (ดู README.md)")
