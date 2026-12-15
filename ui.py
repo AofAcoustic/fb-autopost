@@ -14,6 +14,7 @@ import pandas as pd
 import streamlit as st
 
 import autopost
+import images
 import timing
 
 ROOT = Path(__file__).parent
@@ -69,16 +70,24 @@ def bar(df: pd.DataFrame, x: str, y: str, x_title: str, y_title: str) -> alt.Cha
     )
 
 
-@st.cache_data(ttl=300, show_spinner="กำลังอ่าน Inbox ใน Google Drive…")
+@st.cache_data(ttl=15, show_spinner="กำลังอ่านรูปใน Inbox…")
 def inbox(limit: int = 50) -> list[dict]:
-    import drive
-    return drive.list_inbox_images(limit)
+    import images
+    return images.list_inbox(limit)
 
 
 @st.cache_data(show_spinner=False)
 def image_bytes(file_id: str) -> bytes:
-    import drive
-    return drive.download(file_id)
+    import images
+    return images.read(file_id)
+
+
+def open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform.startswith("win"):
+        os.startfile(path)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
 def ai_provider() -> str:
@@ -95,9 +104,7 @@ def setup_status() -> dict[str, bool]:
         f"คีย์ AI ({ai_name()})": bool(os.getenv("XAI_API_KEY" if ai_provider() == "grok" else "ANTHROPIC_API_KEY")),
         "Facebook Page ID (FB_PAGE_ID)": bool(os.getenv("FB_PAGE_ID")),
         "Facebook Page token (FB_PAGE_TOKEN)": bool(os.getenv("FB_PAGE_TOKEN")),
-        "โฟลเดอร์ Inbox (DRIVE_INBOX_FOLDER_ID)": bool(os.getenv("DRIVE_INBOX_FOLDER_ID")),
-        "โฟลเดอร์ Archive (DRIVE_ARCHIVE_FOLDER_ID)": bool(os.getenv("DRIVE_ARCHIVE_FOLDER_ID")),
-        "ล็อกอิน Google แล้ว (token.json)": (ROOT / os.getenv("GOOGLE_TOKEN_FILE", "token.json")).exists(),
+        "ที่เก็บรูป": images.ready(),
     }
 
 
@@ -140,10 +147,10 @@ with tab_home:
 
     c1, c2, c3, c4 = st.columns(4)
     try:
-        c1.metric("รูปรอใน Inbox", len(inbox()) if ready else "—")
+        c1.metric("รูปรอใน Inbox", len(inbox()) if images.ready() else "—")
     except Exception as e:  # noqa: BLE001
         c1.metric("รูปรอใน Inbox", "—")
-        st.error(f"อ่าน Google Drive ไม่ได้: {e}")
+        st.error(f"อ่านรูปใน Inbox ไม่ได้: {e}")
     c2.metric("โพสต์ที่ตั้งเวลาไว้", len(upcoming))
     c3.metric("โพสต์ 7 วันล่าสุด", len(week))
     avg = week["engagement"].dropna().mean() if not week.empty else None
@@ -159,7 +166,7 @@ with tab_home:
                          hide_index=True, use_container_width=True, column_config=TIME_COL)
     with right:
         st.subheader("เวลาที่ระบบจะเลือกรอบถัดไป")
-        plan = timing.next_window(now, autopost.POSTS_PER_DAY, measured)
+        plan = timing.next_window(now, autopost.POSTS_PER_DAY, measured, days=autopost.SCHEDULE_DAYS)
         st.dataframe(pd.DataFrame(
             [{"เวลา": f"{dt:%a %d %b %H:%M}",
               "ที่มา": {"default": "ช่วงพีคทั่วไป", "learned": "จากยอดจริง", "explore": "ลองเวลาใหม่"}[w]}
@@ -392,66 +399,99 @@ with tab_setup:
             except Exception as e:  # noqa: BLE001
                 st.error(f"เชื่อมต่อไม่ได้: {e}")
 
-    # 3) Google Drive
-    secret_ok = (ROOT / os.getenv("GOOGLE_CLIENT_SECRET_FILE", "client_secret.json")).exists()
-    token_ok = (ROOT / os.getenv("GOOGLE_TOKEN_FILE", "token.json")).exists()
-    folders_ok = is_set("DRIVE_INBOX_FOLDER_ID") and is_set("DRIVE_ARCHIVE_FOLDER_ID")
-    with st.expander(("✅ " if token_ok and folders_ok else "❌ ") + "3. Google Drive",
-                     expanded=not (token_ok and folders_ok)):
-        st.markdown("**ก. โฟลเดอร์** — สร้างโฟลเดอร์ Inbox กับ Archive ใน Drive แล้ววางลิงก์โฟลเดอร์ (หรือ ID)")
-        with st.form("f_folders"):
-            inbox_in = st.text_input("ลิงก์โฟลเดอร์ Inbox", value=os.getenv("DRIVE_INBOX_FOLDER_ID", ""))
-            archive_in = st.text_input("ลิงก์โฟลเดอร์ Archive", value=os.getenv("DRIVE_ARCHIVE_FOLDER_ID", ""))
-            if st.form_submit_button("💾 บันทึกโฟลเดอร์", type="primary"):
-                save_env({"DRIVE_INBOX_FOLDER_ID": folder_id(inbox_in),
-                          "DRIVE_ARCHIVE_FOLDER_ID": folder_id(archive_in)})
-                st.session_state["setup_msg"] = "บันทึกโฟลเดอร์แล้ว"
-                st.rerun()
-
-        st.markdown(("✅ " if secret_ok else "") + "**ข. ไฟล์ client_secret.json**")
-        with st.popover("วิธีเอาไฟล์นี้"):
-            st.markdown(
-                "1. https://console.cloud.google.com → สร้างโปรเจกต์\n"
-                "2. **APIs & Services → Library** → เปิด **Google Drive API**\n"
-                "3. **OAuth consent screen** → External → ใส่อีเมลตัวเอง → **Publish app** "
-                "(ถ้าไม่ publish ต้องล็อกอินใหม่ทุก 7 วัน)\n"
-                "4. **Credentials → Create Credentials → OAuth client ID → Desktop app** → Download JSON")
-        up = st.file_uploader("อัปโหลดไฟล์ JSON ที่ดาวน์โหลดมา", type="json", label_visibility="collapsed")
-        if up is not None:
-            import json
-            try:
-                data = json.loads(up.getvalue())
-                if "installed" not in data:
-                    st.error("ไฟล์นี้ไม่ใช่ OAuth client แบบ Desktop app — สร้างใหม่โดยเลือกประเภท Desktop app")
-                else:
-                    (ROOT / "client_secret.json").write_bytes(up.getvalue())
-                    st.success("บันทึก client_secret.json แล้ว")
-                    secret_ok = True
-            except json.JSONDecodeError:
-                st.error("อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ JSON ที่ดาวน์โหลดจาก Google Cloud")
-
-        st.markdown(("✅ " if token_ok else "") + "**ค. ล็อกอิน Google**")
-        st.caption("เบราว์เซอร์จะเปิดแท็บใหม่ให้ล็อกอิน ถ้าเจอคำเตือนว่าแอปยังไม่ผ่านการตรวจสอบ "
-                   "ให้กด Advanced → Continue (เป็นแอปของคุณเอง)")
-        if st.button("🔑 ล็อกอิน Google Drive", disabled=not secret_ok,
-                     help=None if secret_ok else "อัปโหลด client_secret.json ก่อน"):
-            run("drive-login")
+    # 3) ที่เก็บรูป
+    src = images.source()
+    with st.expander(("✅ " if images.ready() else "❌ ") + "3. ที่เก็บรูป — "
+                     + ("โฟลเดอร์ในเครื่อง" if src == "local" else "Google Drive"), expanded=not images.ready()):
+        new_src = st.radio("หยิบรูปจาก", ["local", "drive"], index=["local", "drive"].index(src), horizontal=True,
+                           format_func=lambda x: {"local": "📁 โฟลเดอร์ในเครื่อง", "drive": "☁️ Google Drive"}[x])
+        if new_src != src:
+            save_env({"IMAGE_SOURCE": new_src})
+            st.session_state["setup_msg"] = "เปลี่ยนที่เก็บรูปแล้ว"
             st.rerun()
-        if token_ok and folders_ok and st.button("🧪 ทดสอบ Drive"):
-            try:
-                import drive
-                st.success(f"เชื่อมต่อ Drive ได้ ✅ — มีรูปใน Inbox {len(drive.list_inbox_images(100))} รูป")
-            except Exception as e:  # noqa: BLE001
-                st.error(f"เชื่อมต่อไม่ได้: {e}")
+        if src == "local":
+            st.markdown("ใส่รูปที่จะโพสต์ไว้ในโฟลเดอร์ **Inbox** ระบบจะหยิบรูปเก่าสุดก่อน "
+                        "ตั้งเวลาโพสต์แล้วย้ายรูปไปโฟลเดอร์ **Archive** (รองรับ .jpg .png .webp)")
+            c1, c2 = st.columns(2)
+            c1.metric("รูปใน Inbox", len(images.list_inbox(10_000)))
+            c1.code(str(images.inbox_dir()), language=None)
+            if c1.button("📂 เปิดโฟลเดอร์ Inbox"):
+                open_folder(images.inbox_dir())
+            arch = images.archive_dir()
+            c2.metric("รูปใน Archive", len([f for f in arch.iterdir() if f.is_file()]) if arch.exists() else 0)
+            c2.code(str(arch), language=None)
+            if c2.button("📂 เปิดโฟลเดอร์ Archive"):
+                open_folder(arch)
+            with st.form("f_local"):
+                st.caption("อยากใช้โฟลเดอร์อื่น? วาง path ของโฟลเดอร์ (เช่น C:\\Users\\me\\Pictures\\fb-inbox) "
+                           "เว้นว่างเพื่อใช้ค่าเดิม")
+                li = st.text_input("โฟลเดอร์ Inbox")
+                la = st.text_input("โฟลเดอร์ Archive")
+                if st.form_submit_button("💾 บันทึกโฟลเดอร์", type="primary"):
+                    save_env({"LOCAL_INBOX_DIR": li.strip().strip('"'), "LOCAL_ARCHIVE_DIR": la.strip().strip('"')})
+                    st.session_state["setup_msg"] = "บันทึกโฟลเดอร์แล้ว"
+                    st.rerun()
+        else:
+            secret_ok = (ROOT / os.getenv("GOOGLE_CLIENT_SECRET_FILE", "client_secret.json")).exists()
+            token_ok = (ROOT / os.getenv("GOOGLE_TOKEN_FILE", "token.json")).exists()
+            folders_ok = is_set("DRIVE_INBOX_FOLDER_ID") and is_set("DRIVE_ARCHIVE_FOLDER_ID")
+            st.caption("ต้องตั้งค่า Google Cloud และ Publish app ก่อน ถ้ายุ่งยากให้ใช้โฟลเดอร์ในเครื่องแทน")
+            st.markdown("**ก. โฟลเดอร์** — สร้างโฟลเดอร์ Inbox กับ Archive ใน Drive แล้ววางลิงก์โฟลเดอร์ (หรือ ID)")
+            with st.form("f_folders"):
+                inbox_in = st.text_input("ลิงก์โฟลเดอร์ Inbox", value=os.getenv("DRIVE_INBOX_FOLDER_ID", ""))
+                archive_in = st.text_input("ลิงก์โฟลเดอร์ Archive", value=os.getenv("DRIVE_ARCHIVE_FOLDER_ID", ""))
+                if st.form_submit_button("💾 บันทึกโฟลเดอร์", type="primary"):
+                    save_env({"DRIVE_INBOX_FOLDER_ID": folder_id(inbox_in),
+                              "DRIVE_ARCHIVE_FOLDER_ID": folder_id(archive_in)})
+                    st.session_state["setup_msg"] = "บันทึกโฟลเดอร์แล้ว"
+                    st.rerun()
+
+            st.markdown(("✅ " if secret_ok else "") + "**ข. ไฟล์ client_secret.json**")
+            with st.popover("วิธีเอาไฟล์นี้"):
+                st.markdown(
+                    "1. https://console.cloud.google.com → สร้างโปรเจกต์\n"
+                    "2. **APIs & Services → Library** → เปิด **Google Drive API**\n"
+                    "3. **OAuth consent screen** → External → ใส่อีเมลตัวเอง → **Publish app** "
+                    "(ถ้าไม่ publish ต้องล็อกอินใหม่ทุก 7 วัน)\n"
+                    "4. **Credentials → Create Credentials → OAuth client ID → Desktop app** → Download JSON")
+            up = st.file_uploader("อัปโหลดไฟล์ JSON ที่ดาวน์โหลดมา", type="json", label_visibility="collapsed")
+            if up is not None:
+                import json
+                try:
+                    data = json.loads(up.getvalue())
+                    if "installed" not in data:
+                        st.error("ไฟล์นี้ไม่ใช่ OAuth client แบบ Desktop app — สร้างใหม่โดยเลือกประเภท Desktop app")
+                    else:
+                        (ROOT / "client_secret.json").write_bytes(up.getvalue())
+                        st.success("บันทึก client_secret.json แล้ว")
+                        secret_ok = True
+                except json.JSONDecodeError:
+                    st.error("อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ JSON ที่ดาวน์โหลดจาก Google Cloud")
+
+            st.markdown(("✅ " if token_ok else "") + "**ค. ล็อกอิน Google**")
+            st.caption("เบราว์เซอร์จะเปิดแท็บใหม่ให้ล็อกอิน ถ้าเจอคำเตือนว่าแอปยังไม่ผ่านการตรวจสอบ "
+                       "ให้กด Advanced → Continue (เป็นแอปของคุณเอง)")
+            if st.button("🔑 ล็อกอิน Google Drive", disabled=not secret_ok,
+                         help=None if secret_ok else "อัปโหลด client_secret.json ก่อน"):
+                run("drive-login")
+                st.rerun()
+            if token_ok and folders_ok and st.button("🧪 ทดสอบ Drive"):
+                try:
+                    import drive
+                    st.success(f"เชื่อมต่อ Drive ได้ ✅ — มีรูปใน Inbox {len(drive.list_inbox_images(100))} รูป")
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"เชื่อมต่อไม่ได้: {e}")
 
     # 4) ตัวเลือกอื่น
     with st.expander("4. ตัวเลือกอื่น"):
         with st.form("f_opts"):
             ppd = st.number_input("จำนวนโพสต์ต่อวัน", 1, 10, autopost.POSTS_PER_DAY)
+            days = st.number_input("ตั้งโพสต์ล่วงหน้ากี่วัน", 1, 28, autopost.SCHEDULE_DAYS,
+                                   help="กดตั้งเวลาโพสต์ครั้งเดียว ได้โพสต์ครบหลายวัน เช่น 7 = เปิดโปรแกรมกดสัปดาห์ละครั้ง")
             disc = st.text_input("ป้ายบอกว่าเป็นภาพ AI ท้ายโพสต์", autopost.AI_DISCLOSURE,
                                  help="Meta กำหนดให้บอกว่าภาพสมจริงสร้างด้วย AI — ไม่แนะนำให้ลบ")
             if st.form_submit_button("💾 บันทึก", type="primary"):
-                save_env({"POSTS_PER_DAY": str(ppd), "AI_DISCLOSURE": disc})
+                save_env({"POSTS_PER_DAY": str(ppd), "SCHEDULE_DAYS": str(days), "AI_DISCLOSURE": disc})
                 st.session_state["setup_msg"] = "บันทึกตัวเลือกแล้ว"
                 st.rerun()
 

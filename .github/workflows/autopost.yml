@@ -9,6 +9,8 @@ permissions:
 concurrency: autopost
 jobs:
   post:
+    # ใช้ได้เฉพาะเมื่อเก็บรูปใน Google Drive: ตั้ง Variable ENABLE_GITHUB_AUTOPOST=true เพื่อเปิด
+    if: vars.ENABLE_GITHUB_AUTOPOST == 'true'
     runs-on: ubuntu-latest
     env:
       AI_PROVIDER: ${{ vars.AI_PROVIDER || 'claude' }}
@@ -19,6 +21,7 @@ jobs:
       FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
       DRIVE_INBOX_FOLDER_ID: ${{ secrets.DRIVE_INBOX_FOLDER_ID }}
       DRIVE_ARCHIVE_FOLDER_ID: ${{ secrets.DRIVE_ARCHIVE_FOLDER_ID }}
+      IMAGE_SOURCE: drive
       POSTS_PER_DAY: ${{ vars.POSTS_PER_DAY || '5' }}
     steps:
       - uses: actions/checkout@v4

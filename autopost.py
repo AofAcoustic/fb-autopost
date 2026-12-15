@@ -2,7 +2,7 @@
 
 คำสั่ง:
   python autopost.py drive-login   # ล็อกอิน Google ครั้งแรก (สร้าง token.json)
-  python autopost.py schedule      # หยิบรูปจาก Inbox ตั้งเวลาโพสต์ใน 30 ชม.ข้างหน้า แล้วย้ายรูปไป Archive
+  python autopost.py schedule      # หยิบรูปจาก Inbox ตั้งเวลาโพสต์ล่วงหน้า SCHEDULE_DAYS วัน แล้วย้ายรูปไป Archive
   python autopost.py collect       # ดึงยอด reaction / คอมเมนต์ / แชร์ ของโพสต์ที่ลงแล้ว
   python autopost.py analyze       # ให้ Claude สรุปว่าคนดูชอบภาพแบบไหน -> insights.md
   python autopost.py plan          # ดูเวลาโพสต์ที่ระบบเลือก (ไม่โพสต์)
@@ -30,6 +30,7 @@ import timing  # noqa: E402  (โหลด .env ก่อน import โมดู
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Bangkok"))
 LOG_PATH = Path(os.getenv("POST_LOG", "data/posts.json"))
 POSTS_PER_DAY = int(os.getenv("POSTS_PER_DAY", "5"))
+SCHEDULE_DAYS = max(1, min(28, int(os.getenv("SCHEDULE_DAYS", "1"))))  # ตั้งโพสต์ล่วงหน้ากี่วัน (Facebook ได้ไม่เกิน 30 วัน)
 AI_DISCLOSURE = os.getenv("AI_DISCLOSURE", "#AIart #AIgenerated").strip()
 FB_MAX_BYTES = 8 * 1024 * 1024
 SETTLE = timedelta(hours=48)       # ยอดถือว่านิ่งหลังจากนี้
@@ -74,11 +75,11 @@ def fit_for_facebook(image: bytes, name: str) -> tuple[bytes, str]:
 
 def cmd_schedule(dry_run: bool) -> None:
     import ai
-    import drive
     import facebook
+    import images
 
     log = load_log()
-    slots = timing.next_window(now(), POSTS_PER_DAY, measured(log))
+    slots = timing.next_window(now(), POSTS_PER_DAY, measured(log), days=SCHEDULE_DAYS)
     taken = [datetime.fromisoformat(r["publish_at_local"]) for r in log]
     slots = [(dt, why) for dt, why in slots
              if all(abs(dt - t) > timedelta(minutes=45) for t in taken)]
@@ -87,14 +88,14 @@ def cmd_schedule(dry_run: bool) -> None:
         return
 
     used = {r["drive_file_id"] for r in log}
-    images = [f for f in drive.list_inbox_images(len(slots) + len(used) + 5) if f["id"] not in used]
-    if len(images) < len(slots):
-        print(f"⚠️ รูปใน Inbox เหลือ {len(images)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
+    queue = [f for f in images.list_inbox(len(slots) + len(used) + 5) if f["id"] not in used]
+    if len(queue) < len(slots):
+        print(f"⚠️ รูปใน Inbox มี {len(queue)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
 
-    for (dt, why), f in zip(slots, images):
+    for (dt, why), f in zip(slots, queue):
         print(f"\n=== {dt:%Y-%m-%d %H:%M} ({why}) ← {f['name']}")
         try:
-            raw = drive.download(f["id"])
+            raw = images.read(f["id"])
             result = ai.caption_image(raw)
             caption = result.caption + (f"\n\n{AI_DISCLOSURE}" if AI_DISCLOSURE else "")
             print(caption)
@@ -120,7 +121,7 @@ def cmd_schedule(dry_run: bool) -> None:
         })
         save_log(log)  # บันทึกก่อนย้ายไฟล์ จะได้ไม่โพสต์รูปซ้ำแม้ย้ายไม่สำเร็จ
         try:
-            drive.move_to_archive(f["id"])
+            images.archive(f["id"])
         except Exception as e:  # noqa: BLE001
             print(f"⚠️ ตั้งโพสต์แล้วแต่ย้ายไป Archive ไม่สำเร็จ: {e}", file=sys.stderr)
         print(f"✅ ตั้งเวลาแล้ว (photo_id={fb.get('id')})")
@@ -178,7 +179,7 @@ def cmd_analyze() -> None:
 def cmd_plan() -> None:
     data = measured(load_log())
     print(timing.summary(data), "\n")
-    for dt, why in timing.next_window(now(), POSTS_PER_DAY, data):
+    for dt, why in timing.next_window(now(), POSTS_PER_DAY, data, days=SCHEDULE_DAYS):
         print(f"{dt:%Y-%m-%d %H:%M}  ({why})")
 
 

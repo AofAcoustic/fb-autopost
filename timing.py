@@ -97,10 +97,11 @@ def summary(measured: list[dict]) -> str:
 
 
 def next_window(now: datetime, n: int, measured: list[dict], lead=timedelta(minutes=20),
-                horizon=timedelta(hours=30)) -> list[tuple[datetime, str]]:
-    """เวลาที่ต้องตั้งโพสต์ในช่วง [now+lead, now+horizon]"""
+                days: int = 1) -> list[tuple[datetime, str]]:
+    """เวลาที่ต้องตั้งโพสต์ในช่วง [now+lead, now+horizon]  (days=1 -> 30 ชม., days=N -> N วัน)"""
+    horizon = timedelta(hours=30) if days <= 1 else timedelta(days=days)
     out = []
-    for offset in (0, 1):
+    for offset in range(days + 1):
         day = (now + timedelta(days=offset)).date()
         for hhmm, why in plan_slots(day, n, measured):
             h, m = map(int, hhmm.split(":"))

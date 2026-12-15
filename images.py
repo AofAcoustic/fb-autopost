@@ -1,0 +1,77 @@
+"""ที่เก็บรูป: โฟลเดอร์ในเครื่อง (ค่าเริ่มต้น) หรือ Google Drive
+
+IMAGE_SOURCE=local  -> หยิบรูปจาก LOCAL_INBOX_DIR แล้วย้ายไป LOCAL_ARCHIVE_DIR
+IMAGE_SOURCE=drive  -> ใช้ Google Drive (ดู drive.py)
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def source() -> str:
+    return "drive" if os.getenv("IMAGE_SOURCE", "local").strip().lower() == "drive" else "local"
+
+
+def inbox_dir() -> Path:
+    return _dir("LOCAL_INBOX_DIR", "images/inbox")
+
+
+def archive_dir() -> Path:
+    return _dir("LOCAL_ARCHIVE_DIR", "images/archive")
+
+
+def _dir(env: str, default: str) -> Path:
+    p = Path(os.path.expanduser(os.getenv(env, "").strip() or default))
+    return p if p.is_absolute() else ROOT / p
+
+
+def list_inbox(limit: int) -> list[dict]:
+    """รูปที่รอโพสต์ เรียงจากเก่าสุด: [{id, name}]"""
+    if source() == "drive":
+        import drive
+        return drive.list_inbox_images(limit)
+    d = inbox_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    files = sorted((f for f in d.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT),
+                   key=lambda f: f.stat().st_mtime)
+    return [{"id": f"local:{f.name}:{f.stat().st_size}", "name": f.name} for f in files[:limit]]
+
+
+def _local_path(file_id: str) -> Path:
+    return inbox_dir() / file_id.split(":", 2)[1]
+
+
+def read(file_id: str) -> bytes:
+    if file_id.startswith("local:"):
+        return _local_path(file_id).read_bytes()
+    import drive
+    return drive.download(file_id)
+
+
+def archive(file_id: str) -> None:
+    if not file_id.startswith("local:"):
+        import drive
+        drive.move_to_archive(file_id)
+        return
+    src = _local_path(file_id)
+    dest_dir = archive_dir()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / src.name
+    n = 1
+    while dest.exists():  # ชื่อซ้ำใน Archive -> เติมเลขต่อท้าย
+        dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
+        n += 1
+    shutil.move(str(src), str(dest))
+
+
+def ready() -> bool:
+    if source() == "drive":
+        return (bool(os.getenv("DRIVE_INBOX_FOLDER_ID")) and bool(os.getenv("DRIVE_ARCHIVE_FOLDER_ID"))
+                and (ROOT / os.getenv("GOOGLE_TOKEN_FILE", "token.json")).exists())
+    return True

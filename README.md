@@ -1,13 +1,13 @@
-# fb-autopost — ลงภาพ AI จาก Google Drive พร้อมแคปชันจาก Claude แล้วเรียนรู้จากยอดไลก์/คอมเมนต์
+# fb-autopost — ลงภาพ AI จากโฟลเดอร์ในเครื่อง (หรือ Google Drive) พร้อมแคปชันจาก AI แล้วเรียนรู้จากยอดไลก์/คอมเมนต์
 
 ## ทำงานยังไง
-ทุกวันระบบจะ (`python autopost.py daily`):
+ทุกครั้งที่กด ▶️ รันประจำวัน ใน UI (หรือ `python autopost.py daily`) ระบบจะ:
 1. **collect**: ดึงยอด reaction / คอมเมนต์ / แชร์ ของโพสต์ 14 วันล่าสุด
 2. **analyze** (สัปดาห์ละครั้ง): Claude อ่านยอด แท็กภาพ และคอมเมนต์ แล้วเขียน `insights.md`
    - บอกว่าภาพแบบไหนได้ผลดี คนดูพูดถึงอะไร และควรสร้างภาพแบบไหนต่อ
    - แคปชันรอบต่อไปจะใช้ข้อมูลนี้ด้วย
-3. **schedule**: เลือกเวลาโพสต์ใน 30 ชม.ข้างหน้า (ค่าเริ่มต้นวันละ 5 โพสต์)
-   - หยิบรูปเก่าสุดจากโฟลเดอร์ Inbox
+3. **schedule**: เลือกเวลาโพสต์ล่วงหน้าตาม `SCHEDULE_DAYS` (ค่าเริ่มต้น 1 วัน วันละ 5 โพสต์)
+   - หยิบรูปเก่าสุดจากโฟลเดอร์ Inbox (ค่าเริ่มต้นคือ `images/inbox` ในโฟลเดอร์โปรเจกต์)
    - Claude ดูรูปแล้วเขียนแคปชันและติดแท็กลักษณะภาพ (ชุด ฉาก อารมณ์ มุมกล้อง ลุค)
    - ตั้งเวลาโพสต์ไว้ใน Facebook ให้ Facebook โพสต์เองตรงเวลา
    - ย้ายรูปไปโฟลเดอร์ Archive
@@ -49,7 +49,13 @@ pip install -r requirements.txt
 cp .env.example .env   # แล้วกรอกค่า
 ```
 
-### 1. Google Drive
+### 1. ที่เก็บรูป
+**แบบง่าย (ค่าเริ่มต้น): โฟลเดอร์ในเครื่อง**
+- ใส่รูปไว้ใน `images/inbox` ในโฟลเดอร์โปรเจกต์ หรือกด 📂 เปิดโฟลเดอร์ Inbox ในแท็บ ⚙️ ตั้งค่า
+- เปลี่ยนเป็นโฟลเดอร์อื่นได้ที่ `LOCAL_INBOX_DIR` และ `LOCAL_ARCHIVE_DIR`
+- ต้องเปิดโปรแกรมบนคอมเพื่อกดตั้งโพสต์ ตั้ง `SCHEDULE_DAYS=7` เพื่อตั้งครั้งเดียวได้โพสต์ครบ 7 วัน (Facebook ตั้งล่วงหน้าได้ถึง 30 วัน)
+
+**แบบ Google Drive** (ตั้ง `IMAGE_SOURCE=drive`) ใช้เมื่ออยากให้ GitHub Actions รันเองโดยไม่ต้องเปิดคอม
 1. สร้างโฟลเดอร์ 2 อันใน Drive คือ `Inbox` (ลงรูปรอโพสต์) และ `Archive`
    - คัดลอก ID ของแต่ละโฟลเดอร์จากลิงก์ `drive.google.com/drive/folders/<ID>`
 2. ตั้งค่าใน https://console.cloud.google.com
@@ -75,7 +81,8 @@ python autopost.py schedule --dry-run   # ดูแคปชันที่ AI �
 python autopost.py daily
 ```
 
-## รันอัตโนมัติด้วย GitHub Actions
+## รันอัตโนมัติด้วย GitHub Actions (เฉพาะแบบ Google Drive)
+- ปิดไว้เป็นค่าเริ่มต้น เปิดโดยตั้ง Variable `ENABLE_GITHUB_AUTOPOST` เป็น `true`
 - ใช้ **private repo** เพราะ `data/posts.json` เก็บคอมเมนต์ของคนดูไว้
 - ใส่ Secrets ใน repo ดังนี้:
   - `ANTHROPIC_API_KEY`
