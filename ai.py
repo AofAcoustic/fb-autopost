@@ -1,0 +1,145 @@
+"""Claude: ดูรูปแล้วเขียนแคปชัน + ติดแท็ก และวิเคราะห์ว่าคนดูชอบอะไร"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+from pathlib import Path
+
+import anthropic
+from PIL import Image
+from pydantic import BaseModel, Field
+
+MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
+STYLE_PATH = Path(os.getenv("STYLE_FILE", "style.md"))
+INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
+FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+
+_client: anthropic.Anthropic | None = None
+
+
+def client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        _client = anthropic.Anthropic()
+    return _client
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def image_for_claude(image: bytes, max_side: int = 1568) -> tuple[str, str]:
+    """ย่อรูปให้พอดีกับที่ Claude อ่าน แล้วคืน (media_type, base64)"""
+    img = Image.open(io.BytesIO(image))
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=88)
+    return "image/jpeg", base64.standard_b64encode(buf.getvalue()).decode()
+
+
+# ---------- แคปชัน + แท็ก ----------
+class ImageTags(BaseModel):
+    outfit: str = Field(description="ชุด/สไตล์การแต่งกาย สั้นๆ เช่น ชุดว่ายน้ำ, เดรสสั้น, ชุดทำงาน")
+    setting: str = Field(description="ฉาก/สถานที่ เช่น ชายหาด, คาเฟ่, ห้องนอน, สตูดิโอ")
+    mood: str = Field(description="อารมณ์ของภาพ เช่น สดใส, ยั่วนิดๆ, ลุคคูล, น่ารัก")
+    shot: str = Field(description="มุมกล้อง/ระยะ เช่น ครึ่งตัว, เต็มตัว, ใกล้หน้า, เซลฟี่")
+    hair: str = Field(description="ทรงผม/สีผม")
+    colors: str = Field(description="โทนสีหลักของภาพ")
+    look: str = Field(description="ลุคโดยรวม เช่น สาวไทย, สาวเกาหลี, ลุคฝรั่ง, ลุคคุณหนู")
+
+
+class CaptionResult(BaseModel):
+    caption: str = Field(description="ข้อความโพสต์ที่พร้อมโพสต์ ไม่รวมแฮชแท็กบอกว่าเป็น AI")
+    tags: ImageTags
+
+
+CAPTION_SYSTEM = """คุณเป็นแอดมินเพจ Facebook ที่ลงภาพสาวสวยซึ่งสร้างด้วย AI แนวเซ็กซี่นิดๆ
+ดูภาพแล้วเขียนแคปชันที่เข้ากับภาพ และติดแท็กลักษณะของภาพไว้ใช้วิเคราะห์ภายหลัง
+
+<style_guide>
+{style}
+</style_guide>
+
+<what_audience_likes>
+{insights}
+</what_audience_likes>
+
+กฎที่ต้องทำตามเสมอ (กฎของ Facebook — ถ้าผิด เพจโดนลดการมองเห็นหรือโดนแบน):
+- เซ็กซี่ได้แค่ระดับขี้เล่น หยอดเบาๆ ห้ามมีคำลามก ห้ามสื่อถึงเพศสัมพันธ์ ห้ามชวนทักไปคุยเรื่องทางเพศหรือขายเนื้อหา
+- ห้าม engagement bait เช่น "กดไลก์ถ้า...", "แชร์เลย", "พิมพ์ 1 ถ้าชอบ" (Facebook ลดการมองเห็นโพสต์แบบนี้) ให้ใช้คำถามเปิดที่คนอยากตอบจริงๆ แทน
+- ห้ามอ้างว่าเป็นคนจริง ห้ามใส่ชื่อ อายุ หรือที่อยู่ของ "นางแบบ"
+- เขียนเป็นภาษา{lang}"""
+
+
+def caption_image(image: bytes) -> CaptionResult:
+    media_type, data = image_for_claude(image)
+    system = CAPTION_SYSTEM.format(
+        style=_read(STYLE_PATH) or "เป็นกันเอง สนุก สั้น",
+        insights=_read(INSIGHTS_PATH) or "(ยังไม่มีข้อมูล)",
+        lang=os.getenv("POST_LANGUAGE", "ไทย"),
+    )
+    response = client().beta.messages.parse(
+        model=MODEL,
+        max_tokens=4000,
+        system=system,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}},
+                {"type": "text", "text": "เขียนแคปชันและติดแท็กให้ภาพนี้"},
+            ],
+        }],
+        output_format=CaptionResult,
+        output_config={"effort": "low"},
+        **FALLBACK,
+    )
+    if response.stop_reason == "refusal" or response.parsed_output is None:
+        raise RuntimeError(f"Claude ไม่เขียนแคปชันให้ภาพนี้ (stop_reason={response.stop_reason})")
+    return response.parsed_output
+
+
+# ---------- วิเคราะห์ความชอบของคนดู ----------
+ANALYZE_SYSTEM = """คุณเป็นนักวิเคราะห์โซเชียลมีเดียของเพจ Facebook ที่ลงภาพสาวสวยจาก AI แนวเซ็กซี่นิดๆ
+คุณจะได้ข้อมูลโพสต์ที่ผ่านมา: เวลาโพสต์ แท็กลักษณะภาพ แคปชัน ยอด reaction คอมเมนต์ แชร์ และคอมเมนต์เด่น
+engagement = reactions + 2×comments + 3×shares
+
+เขียนรายงานภาษาไทยเป็น Markdown สั้น กระชับ อิงตัวเลขจริง มีหัวข้อดังนี้:
+## สรุปสั้น
+## ภาพแบบไหนได้ผลดี / ไม่ดี  (ชุด ฉาก อารมณ์ มุมกล้อง ลุค สี — บอกค่าเฉลี่ย engagement และจำนวนโพสต์ที่ใช้เทียบ)
+## คนดูพูดถึงอะไรในคอมเมนต์
+## แคปชันแบบไหนได้คอมเมนต์เยอะ
+## ไอเดียภาพที่ควรสร้างรอบถัดไป  (5-8 ไอเดีย บอกชุด ฉาก มุมกล้อง อารมณ์)
+## ข้อควรระวัง
+
+กฎ:
+- ถ้าข้อมูลกลุ่มไหนน้อยกว่า 3 โพสต์ ให้บอกว่ายังสรุปไม่ได้ อย่าฟันธง
+- ไอเดียภาพต้องอยู่ในกฎของ Facebook: ไม่โป๊ ไม่เปลือย ไม่สื่อเพศ ตัวละครต้องเป็นผู้ใหญ่ชัดเจน และไม่เลียนแบบคนจริง
+- ไม่ต้องวิเคราะห์ช่วงเวลาโพสต์ (ระบบคำนวณแยกแล้ว)"""
+
+
+def analyze(records: list[dict]) -> str:
+    rows = [{
+        "posted_at": r["publish_at_local"],
+        "tags": r.get("tags"),
+        "caption": r.get("caption", "")[:300],
+        "reactions": r["stats"]["reactions"],
+        "comments": r["stats"]["comments"],
+        "shares": r["stats"]["shares"],
+        "engagement": r["engagement"],
+        "top_comments": [c[:200] for c in r["stats"].get("top_comments", [])],
+    } for r in records]
+    with client().beta.messages.stream(
+        model=MODEL,
+        max_tokens=32000,
+        system=ANALYZE_SYSTEM,
+        messages=[{"role": "user", "content": json.dumps(rows, ensure_ascii=False)}],
+        output_config={"effort": "high"},
+        **FALLBACK,
+    ) as stream:
+        response = stream.get_final_message()
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Claude ไม่วิเคราะห์ข้อมูลชุดนี้")
+    return "".join(b.text for b in response.content if b.type == "text").strip()

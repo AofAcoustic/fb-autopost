@@ -1,0 +1,211 @@
+"""ลงรูปจาก Google Drive พร้อมแคปชันจาก Claude ตามเวลาที่คนดูเล่นเยอะ แล้วเรียนรู้จากยอดไลก์/คอมเมนต์
+
+คำสั่ง:
+  python autopost.py drive-login   # ล็อกอิน Google ครั้งแรก (สร้าง token.json)
+  python autopost.py schedule      # หยิบรูปจาก Inbox ตั้งเวลาโพสต์ใน 30 ชม.ข้างหน้า แล้วย้ายรูปไป Archive
+  python autopost.py collect       # ดึงยอด reaction / คอมเมนต์ / แชร์ ของโพสต์ที่ลงแล้ว
+  python autopost.py analyze       # ให้ Claude สรุปว่าคนดูชอบภาพแบบไหน -> insights.md
+  python autopost.py plan          # ดูเวลาโพสต์ที่ระบบเลือก (ไม่โพสต์)
+  python autopost.py daily         # collect + analyze (สัปดาห์ละครั้ง) + schedule  <- ใช้ตัวนี้ตั้งรันทุกวัน
+  เติม --dry-run กับ schedule/daily เพื่อดูว่าจะทำอะไรโดยไม่โพสต์และไม่ย้ายไฟล์
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+import timing  # noqa: E402  (โหลด .env ก่อน import โมดูลที่อ่าน env)
+
+TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Bangkok"))
+LOG_PATH = Path(os.getenv("POST_LOG", "data/posts.json"))
+POSTS_PER_DAY = int(os.getenv("POSTS_PER_DAY", "5"))
+AI_DISCLOSURE = os.getenv("AI_DISCLOSURE", "#AIart #AIgenerated").strip()
+FB_MAX_BYTES = 8 * 1024 * 1024
+SETTLE = timedelta(hours=48)       # ยอดถือว่านิ่งหลังจากนี้
+TRACK_FOR = timedelta(days=14)     # เลิกอัปเดตยอดหลังจากนี้
+ANALYZE_EVERY = timedelta(days=7)
+MIN_POSTS_TO_ANALYZE = 10
+
+
+# ---------- บันทึกโพสต์ ----------
+def load_log() -> list[dict]:
+    return json.loads(LOG_PATH.read_text(encoding="utf-8")) if LOG_PATH.exists() else []
+
+
+def save_log(log: list[dict]) -> None:
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LOG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(LOG_PATH)
+
+
+def now() -> datetime:
+    return datetime.now(TZ)
+
+
+def measured(log: list[dict]) -> list[dict]:
+    cutoff = now() - SETTLE
+    return [r for r in log if r.get("stats") and datetime.fromisoformat(r["publish_at_local"]) <= cutoff]
+
+
+# ---------- schedule ----------
+def fit_for_facebook(image: bytes, name: str) -> tuple[bytes, str]:
+    if len(image) <= FB_MAX_BYTES:
+        return image, name
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(image))
+    img.thumbnail((2048, 2048))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=90)
+    return buf.getvalue(), Path(name).stem + ".jpg"
+
+
+def cmd_schedule(dry_run: bool) -> None:
+    import ai
+    import drive
+    import facebook
+
+    log = load_log()
+    slots = timing.next_window(now(), POSTS_PER_DAY, measured(log))
+    taken = [datetime.fromisoformat(r["publish_at_local"]) for r in log]
+    slots = [(dt, why) for dt, why in slots
+             if all(abs(dt - t) > timedelta(minutes=45) for t in taken)]
+    if not slots:
+        print("ไม่มีช่วงเวลาว่างที่ต้องตั้งโพสต์")
+        return
+
+    used = {r["drive_file_id"] for r in log}
+    images = [f for f in drive.list_inbox_images(len(slots) + len(used) + 5) if f["id"] not in used]
+    if len(images) < len(slots):
+        print(f"⚠️ รูปใน Inbox เหลือ {len(images)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
+
+    for (dt, why), f in zip(slots, images):
+        print(f"\n=== {dt:%Y-%m-%d %H:%M} ({why}) ← {f['name']}")
+        try:
+            raw = drive.download(f["id"])
+            result = ai.caption_image(raw)
+            caption = result.caption + (f"\n\n{AI_DISCLOSURE}" if AI_DISCLOSURE else "")
+            print(caption)
+            if dry_run:
+                continue
+            image, name = fit_for_facebook(raw, f["name"])
+            fb = facebook.schedule_photo(image, name, caption, int(dt.timestamp()))
+        except Exception as e:  # noqa: BLE001 - ข้ามรูปนี้ ทำรูปต่อไป
+            print(f"❌ ไม่สำเร็จ: {e}", file=sys.stderr)
+            continue
+
+        log.append({
+            "drive_file_id": f["id"],
+            "filename": f["name"],
+            "photo_id": fb.get("id"),
+            "post_id": fb.get("post_id"),
+            "publish_at_local": dt.isoformat(),
+            "slot_reason": why,
+            "caption": caption,
+            "tags": result.tags.model_dump(),
+            "stats": None,
+            "engagement": None,
+        })
+        save_log(log)  # บันทึกก่อนย้ายไฟล์ จะได้ไม่โพสต์รูปซ้ำแม้ย้ายไม่สำเร็จ
+        try:
+            drive.move_to_archive(f["id"])
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ ตั้งโพสต์แล้วแต่ย้ายไป Archive ไม่สำเร็จ: {e}", file=sys.stderr)
+        print(f"✅ ตั้งเวลาแล้ว (photo_id={fb.get('id')})")
+
+
+# ---------- collect ----------
+def cmd_collect() -> None:
+    import facebook
+
+    log, t = load_log(), now()
+    updated = 0
+    for r in log:
+        published = datetime.fromisoformat(r["publish_at_local"])
+        if published > t - timedelta(hours=1) or published < t - TRACK_FOR - timedelta(days=1):
+            continue
+        obj = r.get("post_id") or r.get("photo_id")
+        try:
+            r["stats"] = facebook.get_stats(obj, is_post=bool(r.get("post_id")))
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ ดึงยอด {obj} ไม่ได้: {e}", file=sys.stderr)
+            continue
+        r["engagement"] = timing.engagement(r["stats"])
+        r["stats_updated_at"] = t.isoformat()
+        updated += 1
+    save_log(log)
+    print(f"อัปเดตยอด {updated} โพสต์")
+
+
+# ---------- analyze ----------
+INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
+
+
+def insights_age() -> timedelta:
+    if not INSIGHTS_PATH.exists():
+        return timedelta.max
+    return now() - datetime.fromtimestamp(INSIGHTS_PATH.stat().st_mtime, TZ)
+
+
+def cmd_analyze() -> None:
+    import ai
+
+    data = measured(load_log())
+    if len(data) < MIN_POSTS_TO_ANALYZE:
+        print(f"ยังมีโพสต์ที่วัดผลได้แค่ {len(data)} โพสต์ (ต้องการ {MIN_POSTS_TO_ANALYZE}) — ข้ามการวิเคราะห์")
+        return
+    report = ai.analyze(data)
+    INSIGHTS_PATH.write_text(
+        f"# สิ่งที่คนดูชอบ (อัปเดต {now():%Y-%m-%d}, จาก {len(data)} โพสต์)\n\n{report}\n\n"
+        f"## ช่วงเวลาโพสต์ (คำนวณจากยอดจริง)\n{timing.summary(data)}\n",
+        encoding="utf-8",
+    )
+    print(f"เขียน {INSIGHTS_PATH} แล้ว")
+
+
+def cmd_plan() -> None:
+    data = measured(load_log())
+    print(timing.summary(data), "\n")
+    for dt, why in timing.next_window(now(), POSTS_PER_DAY, data):
+        print(f"{dt:%Y-%m-%d %H:%M}  ({why})")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["drive-login", "schedule", "collect", "analyze", "plan", "daily"])
+    p.add_argument("--dry-run", action="store_true")
+    a = p.parse_args()
+
+    if a.command == "drive-login":
+        import drive
+        drive.login()
+    elif a.command == "schedule":
+        cmd_schedule(a.dry_run)
+    elif a.command == "collect":
+        cmd_collect()
+    elif a.command == "analyze":
+        cmd_analyze()
+    elif a.command == "plan":
+        cmd_plan()
+    elif a.command == "daily":
+        if not a.dry_run:
+            cmd_collect()
+            if insights_age() >= ANALYZE_EVERY:
+                cmd_analyze()
+        cmd_schedule(a.dry_run)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,82 @@
+# fb-autopost — ลงภาพ AI จาก Google Drive พร้อมแคปชันจาก Claude แล้วเรียนรู้จากยอดไลก์/คอมเมนต์
+
+## ทำงานยังไง
+ทุกวันระบบจะ (`python autopost.py daily`):
+1. **collect**: ดึงยอด reaction / คอมเมนต์ / แชร์ ของโพสต์ 14 วันล่าสุด
+2. **analyze** (สัปดาห์ละครั้ง): Claude อ่านยอด แท็กภาพ และคอมเมนต์ แล้วเขียน `insights.md`
+   - บอกว่าภาพแบบไหนได้ผลดี คนดูพูดถึงอะไร และควรสร้างภาพแบบไหนต่อ
+   - แคปชันรอบต่อไปจะใช้ข้อมูลนี้ด้วย
+3. **schedule**: เลือกเวลาโพสต์ใน 30 ชม.ข้างหน้า (ค่าเริ่มต้นวันละ 5 โพสต์)
+   - หยิบรูปเก่าสุดจากโฟลเดอร์ Inbox
+   - Claude ดูรูปแล้วเขียนแคปชันและติดแท็กลักษณะภาพ (ชุด ฉาก อารมณ์ มุมกล้อง ลุค)
+   - ตั้งเวลาโพสต์ไว้ใน Facebook ให้ Facebook โพสต์เองตรงเวลา
+   - ย้ายรูปไปโฟลเดอร์ Archive
+
+**การเลือกเวลา:**
+- ช่วงแรกใช้ช่วงพีคทั่วไปของคนไทย 08:00, 12:00, 17:30, 20:00, 22:00
+- เมื่อมีโพสต์ที่ยอดนิ่งแล้ว (เกิน 48 ชม.) ครบ 15 โพสต์ ระบบจะเลือกชั่วโมงจาก engagement จริงของเพจ
+  - engagement = reactions + 2×comments + 3×shares
+  - ผลแต่ละโพสต์เทียบกับโพสต์อื่นในสัปดาห์เดียวกัน
+- บางวันจะลองชั่วโมงใหม่ 1 ช่อง เผื่อเจอเวลาที่ดีกว่า
+
+ดูเวลาที่ระบบเลือกและคะแนนแต่ละชั่วโมงได้ด้วย `python autopost.py plan`
+
+## ติดตั้ง
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # แล้วกรอกค่า
+```
+
+### 1. Google Drive
+1. สร้างโฟลเดอร์ 2 อันใน Drive คือ `Inbox` (ลงรูปรอโพสต์) และ `Archive`
+   - คัดลอก ID ของแต่ละโฟลเดอร์จากลิงก์ `drive.google.com/drive/folders/<ID>`
+2. ตั้งค่าใน https://console.cloud.google.com
+   - สร้างโปรเจกต์ แล้วเปิด **Google Drive API**
+   - ตั้ง OAuth consent screen แบบ External ใส่อีเมลตัวเองเป็น test user
+   - กด **Publish app** (ถ้าค้างไว้ที่โหมด Testing token จะหมดอายุทุก 7 วัน)
+3. สร้าง Credentials → OAuth client ID → ประเภท **Desktop app**
+   - ดาวน์โหลดไฟล์ JSON มาเก็บเป็น `client_secret.json`
+4. รัน `python autopost.py drive-login` แล้วล็อกอินในเบราว์เซอร์ จะได้ไฟล์ `token.json`
+
+### 2. Facebook Page token
+- ใน Graph API Explorer ขอสิทธิ์ `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `pages_read_user_content`
+- จากนั้นเอา Page Access Token แบบ long-lived ด้วยวิธีเดียวกับที่เขียนไว้ด้านล่าง
+
+วิธีเอา Page Access Token แบบ long-lived:
+1. กด Get User Token
+2. ใช้ Access Token Debugger กด "Extend Access Token"
+3. เรียก `GET /me/accounts` แล้วคัดลอก `access_token` และ `id` ของเพจ
+
+### 3. ทดลอง
+```bash
+python autopost.py schedule --dry-run   # ดูแคปชันที่ AI เขียนจากรูปจริง ไม่โพสต์ ไม่ย้ายไฟล์
+python autopost.py daily
+```
+
+## รันอัตโนมัติด้วย GitHub Actions
+- ใช้ **private repo** เพราะ `data/posts.json` เก็บคอมเมนต์ของคนดูไว้
+- ใส่ Secrets ใน repo ดังนี้:
+  - `ANTHROPIC_API_KEY`
+  - `FB_PAGE_ID`
+  - `FB_PAGE_TOKEN`
+  - `DRIVE_INBOX_FOLDER_ID`
+  - `DRIVE_ARCHIVE_FOLDER_ID`
+  - `GOOGLE_TOKEN_JSON` (เนื้อหาทั้งหมดในไฟล์ `token.json`)
+- ถ้าอยากเปลี่ยนจำนวนโพสต์ ใส่ Variable `POSTS_PER_DAY` (ค่าเริ่มต้น 5)
+- workflow รันวันละ 2 รอบ (04:41 และ 16:41 เวลาไทย) แล้วบันทึก log กับ insights กลับเข้า repo
+
+## ไฟล์
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `style.md` | สไตล์แคปชัน (แก้เองได้) |
+| `insights.md` | สิ่งที่คนดูชอบ (ระบบเขียนให้ทุกสัปดาห์) |
+| `data/posts.json` | ประวัติโพสต์ แท็ก และยอด |
+| `timing.py` | การเลือกเวลาโพสต์ |
+
+## ข้อควรระวัง (กฎของ Facebook)
+- ภาพต้องไม่โป๊ ไม่เปลือย ไม่สื่อเพศ และตัวละครต้องเป็นผู้ใหญ่ชัดเจน ไม่เช่นนั้นเพจอาจโดนลดการมองเห็นหรือโดนปิด
+- ห้ามสร้างภาพเลียนแบบคนจริงหรือคนดัง
+- Meta กำหนดให้บอกว่าภาพสมจริงที่สร้างด้วย AI เป็นภาพจาก AI
+  - ระบบเติม `#AIart #AIgenerated` ท้ายโพสต์ให้แล้ว
+  - ปิดได้ที่ `AI_DISCLOSURE` แต่ไม่แนะนำ
+- แคปชันถูกสั่งไม่ให้ใช้ engagement bait (เช่น "กดไลก์ถ้า...") เพราะ Facebook ลดการมองเห็นโพสต์แบบนั้น
