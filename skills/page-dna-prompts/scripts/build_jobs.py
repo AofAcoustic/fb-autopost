@@ -18,6 +18,7 @@ import argparse
 import json
 import random
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -91,8 +92,27 @@ def send(url: str, job: dict) -> str:
     """Queue one job on ComfyUI; return its prompt_id."""
     req = urllib.request.Request(url.rstrip("/") + "/prompt", data=json.dumps(job).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read())["prompt_id"]
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())["prompt_id"]
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"ComfyUI rejected the job ({e.code}): {explain(e.read())}") from None
+
+
+def explain(body: bytes) -> str:
+    """Turn ComfyUI's validation error body into one readable line."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body.decode(errors="replace")[:500]
+    parts = []
+    err = data.get("error") or {}
+    if isinstance(err, dict) and err.get("message"):
+        parts.append(err["message"] + (f" ({err['details']})" if err.get("details") else ""))
+    for node_id, ne in (data.get("node_errors") or {}).items():
+        for e in ne.get("errors", []):
+            parts.append(f"node {node_id} {ne.get('class_type', '')}: {e.get('message', '')} {e.get('details', '')}".strip())
+    return " | ".join(parts) or json.dumps(data)[:500]
 
 
 def main() -> None:

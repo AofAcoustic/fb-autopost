@@ -76,12 +76,63 @@ def save_jobs(jobs: list[dict]) -> None:
     JOBS_PATH.write_text(json.dumps(jobs, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+# (class_type, input) ที่เป็นชื่อไฟล์โมเดล/ตัวเลือก ต้องตรงกับที่ ComfyUI มีจริง
+MODEL_INPUTS = [("UNETLoader", "unet_name"), ("CLIPLoader", "clip_name"), ("CLIPLoader", "type"),
+                ("VAELoader", "vae_name"), ("LoraLoader", "lora_name")]
+TH_NAME = {"unet_name": "โมเดลหลัก", "clip_name": "CLIP", "type": "ประเภท CLIP", "vae_name": "VAE", "lora_name": "LoRA"}
+
+
+def _options(class_type: str, field: str) -> list[str] | None:
+    try:
+        info = json.loads(_get(f"/object_info/{class_type}"))[class_type]["input"]
+    except Exception:  # noqa: BLE001 - เช็กไม่ได้ก็ปล่อยให้ ComfyUI ตัดสินเอง
+        return None
+    spec = {**info.get("required", {}), **info.get("optional", {})}.get(field)
+    if not spec:
+        return None
+    if isinstance(spec[0], list):  # รูปแบบเก่า: [[ตัวเลือก...], {...}]
+        return spec[0]
+    if len(spec) > 1 and isinstance(spec[1], dict):  # รูปแบบใหม่: ["COMBO", {"options": [...]}]
+        return spec[1].get("options")
+    return None
+
+
+def _norm(name: str) -> str:
+    return name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def fix_model_names(job: dict) -> list[str]:
+    """แก้ชื่อไฟล์ใน job ให้ตรงกับใน ComfyUI (เช่น Krea2\\x กับ Krea2/x) คืนรายการที่หาไม่เจอ"""
+    missing, cache = [], {}
+    for node in job["prompt"].values():
+        for cls, field in MODEL_INPUTS:
+            if node["class_type"] != cls or field not in node["inputs"]:
+                continue
+            opts = cache.setdefault((cls, field), _options(cls, field))
+            want = node["inputs"][field]
+            if opts is None or want in opts:
+                continue
+            match = [o for o in opts if _norm(o) == _norm(want)]
+            if match:
+                node["inputs"][field] = match[0]
+            else:
+                hint = ", ".join(o for o in opts if "krea" in o.lower() or field == "type")[:300] or ", ".join(opts[:8])
+                missing.append(f"{TH_NAME[field]} '{want}' ไม่มีใน ComfyUI (ที่มี: {hint})")
+    return sorted(set(missing))
+
+
 def queue_set(name: str) -> int:
     """สร้าง job ใหม่ (seed ใหม่) ทุกภาพในชุดแล้วส่งเข้าคิว ComfyUI คืนจำนวนที่ส่ง"""
     b = _builder()
     jobs = load_jobs()
     sent = 0
-    for path, job in b.build(SETS_DIR / name):
+    built = b.build(SETS_DIR / name)
+    missing = fix_model_names(built[0][1])
+    if missing:
+        raise RuntimeError("ไม่ได้ส่ง — " + " / ".join(missing)
+                           + " → แก้ชื่อให้ตรงที่ skills/page-dna-prompts/scripts/config.json")
+    for path, job in built:
+        fix_model_names(job)
         pid = b.send(url(), job)
         jobs.append({"prompt_id": pid, "set": name, "scene": path.stem, "status": "queued",
                      "queued_at": datetime.now().isoformat(timespec="seconds"), "files": []})
