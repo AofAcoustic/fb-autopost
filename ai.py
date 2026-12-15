@@ -109,28 +109,88 @@ def caption_image(image: bytes, use: str | None = None) -> CaptionResult:
     return (_grok_caption if (use or provider()) == "grok" else _claude_caption)(image)
 
 
-def _grok_caption(image: bytes) -> CaptionResult:
-    media_type, data = image_for_claude(image)
-    response = grok_client().chat.completions.create(
-        model=grok_model(),
-        messages=[
-            {"role": "system", "content": caption_system()},
-            {"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}", "detail": "high"}},
-                {"type": "text", "text": CAPTION_ASK},
-            ]},
-        ],
-        response_format={"type": "json_schema", "json_schema": {
-            "name": "caption_result", "schema": CaptionResult.model_json_schema()}},
-    )
-    content = response.choices[0].message.content or ""
+def api_error(e: Exception) -> str:
+    """ข้อความ error ที่บอกสาเหตุจากเซิร์ฟเวอร์ (SDK บางรุ่นตัด body ทิ้ง)"""
+    resp = getattr(e, "response", None)
+    body = ""
+    if resp is not None:
+        try:
+            body = resp.text
+        except Exception:  # noqa: BLE001
+            body = ""
+    msg = str(e)
+    return f"{msg} — {body[:600]}" if body and body[:50] not in msg else msg
+
+
+def caption_schema() -> dict:
+    """JSON schema แบบแบน (ไม่มี $ref) ใช้ได้กับ API ส่วนใหญ่"""
+    def obj(model) -> dict:
+        props = {}
+        for name, field in model.model_fields.items():
+            if isinstance(field.annotation, type) and issubclass(field.annotation, BaseModel):
+                props[name] = obj(field.annotation)
+            else:
+                props[name] = {"type": "string", "description": field.description or name}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    return obj(CaptionResult)
+
+
+def _parse_caption(content: str, who: str) -> CaptionResult:
+    text = content.strip()
+    if text.startswith("```"):  # ตัด ```json ... ``` ออก
+        text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
     try:
-        return CaptionResult.model_validate_json(content)
+        return CaptionResult.model_validate_json(text[start:end + 1])
     except ValueError as e:
-        raise RuntimeError(f"Grok ตอบกลับมาในรูปแบบที่อ่านไม่ได้: {content[:200]}") from e
+        raise RuntimeError(f"{who} ตอบกลับมาในรูปแบบที่อ่านไม่ได้: {content[:200]}") from e
+
+
+def _grok_caption(image: bytes) -> CaptionResult:
+    import openai
+
+    media_type, data = image_for_claude(image)
+    messages = [
+        {"role": "system", "content": caption_system()},
+        {"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}"}},
+            {"type": "text", "text": CAPTION_ASK},
+        ]},
+    ]
+    try:
+        response = grok_client().chat.completions.create(
+            model=grok_model(),
+            messages=messages,
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "caption_result", "strict": True, "schema": caption_schema()}},
+        )
+    except openai.BadRequestError as first:
+        # บางรุ่นไม่รองรับ response_format -> ขอ JSON ผ่านคำสั่งแทน
+        messages[1]["content"][1]["text"] = (
+            CAPTION_ASK + "\nตอบเป็น JSON อย่างเดียวตาม schema นี้ ห้ามมีข้อความอื่น:\n"
+            + json.dumps(caption_schema(), ensure_ascii=False))
+        try:
+            response = grok_client().chat.completions.create(model=grok_model(), messages=messages)
+        except openai.APIStatusError as e:
+            raise RuntimeError(f"Grok error: {api_error(e)} (ครั้งแรก: {api_error(first)})") from e
+    except openai.APIStatusError as e:
+        raise RuntimeError(f"Grok error: {api_error(e)}") from e
+    return _parse_caption(response.choices[0].message.content or "", "Grok")
 
 
 def _claude_caption(image: bytes) -> CaptionResult:
+    try:
+        return _claude_caption_call(image, FALLBACK)
+    except anthropic.BadRequestError as first:
+        try:  # บางบัญชียังใช้ fallbacks ไม่ได้ -> ลองใหม่แบบไม่มี
+            return _claude_caption_call(image, {})
+        except anthropic.APIStatusError as e:
+            raise RuntimeError(f"Claude error: {api_error(e)} (ครั้งแรก: {api_error(first)})") from e
+    except anthropic.APIStatusError as e:
+        raise RuntimeError(f"Claude error: {api_error(e)}") from e
+
+
+def _claude_caption_call(image: bytes, extra: dict) -> CaptionResult:
     media_type, data = image_for_claude(image)
     system = caption_system()
     response = client().beta.messages.parse(
@@ -146,7 +206,7 @@ def _claude_caption(image: bytes) -> CaptionResult:
         }],
         output_format=CaptionResult,
         output_config={"effort": "low"},
-        **FALLBACK,
+        **extra,
     )
     if response.stop_reason == "refusal" or response.parsed_output is None:
         raise RuntimeError(f"Claude ไม่เขียนแคปชันให้ภาพนี้ (stop_reason={response.stop_reason})")

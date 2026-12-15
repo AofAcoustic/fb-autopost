@@ -92,19 +92,25 @@ def cmd_schedule(dry_run: bool) -> None:
     if len(queue) < len(slots):
         print(f"⚠️ รูปใน Inbox มี {len(queue)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
 
+    failures = 0
     for (dt, why), f in zip(slots, queue):
+        if failures >= 3:
+            print("⛔ ผิดพลาดติดกัน 3 รูป หยุดก่อน — แก้ตามข้อความ error ด้านบนแล้วลองใหม่ (รูปยังอยู่ใน Inbox)")
+            break
         print(f"\n=== {dt:%Y-%m-%d %H:%M} ({why}) ← {f['name']}")
         try:
             raw = images.read(f["id"])
             result = ai.caption_image(raw)
             caption = result.caption + (f"\n\n{AI_DISCLOSURE}" if AI_DISCLOSURE else "")
             print(caption)
+            failures = 0
             if dry_run:
                 continue
             image, name = fit_for_facebook(raw, f["name"])
             fb = facebook.schedule_photo(image, name, caption, int(dt.timestamp()))
         except Exception as e:  # noqa: BLE001 - ข้ามรูปนี้ ทำรูปต่อไป
-            print(f"❌ ไม่สำเร็จ: {e}", file=sys.stderr)
+            print(f"❌ ไม่สำเร็จ: {e}", flush=True)
+            failures += 1
             continue
 
         log.append({
@@ -123,7 +129,7 @@ def cmd_schedule(dry_run: bool) -> None:
         try:
             images.archive(f["id"])
         except Exception as e:  # noqa: BLE001
-            print(f"⚠️ ตั้งโพสต์แล้วแต่ย้ายไป Archive ไม่สำเร็จ: {e}", file=sys.stderr)
+            print(f"⚠️ ตั้งโพสต์แล้วแต่ย้ายไป Archive ไม่สำเร็จ: {e}", flush=True)
         print(f"✅ ตั้งเวลาแล้ว (photo_id={fb.get('id')})")
 
 
