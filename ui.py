@@ -176,7 +176,7 @@ with tab_home:
 
 # ---------- ทดลองแคปชัน ----------
 with tab_try:
-    st.write("ให้ AI เขียนแคปชันจากรูปใน Inbox ตาม `style.md` — ไม่โพสต์ ไม่ย้ายไฟล์")
+    st.write("ให้ AI เขียนแคปชันจากรูปใน Inbox ตามสไตล์ในแท็บ 🎨 — ไม่โพสต์ ไม่ย้ายไฟล์")
     have = [p for p, k in (("claude", "ANTHROPIC_API_KEY"), ("grok", "XAI_API_KEY")) if os.getenv(k)]
     use = st.radio("ใช้ AI", have or [ai_provider()], format_func=ai_name, horizontal=True,
                    index=(have.index(ai_provider()) if ai_provider() in have else 0),
@@ -248,15 +248,23 @@ with tab_stats:
 
 # ---------- สไตล์ ----------
 with tab_style:
-    style_path = ROOT / "style.md"
+    style_path = ROOT / "style.local.md"
+    default_style = ROOT / "style.md"
     st.write("AI อ่านไฟล์นี้ทุกครั้งก่อนเขียนแคปชัน แก้แล้วลองที่แท็บ ✍️ ทดลองแคปชัน ได้ทันที")
-    text = st.text_area("style.md", style_path.read_text(encoding="utf-8") if style_path.exists() else "",
+    src_path = style_path if style_path.exists() else default_style
+    text = st.text_area("style", src_path.read_text(encoding="utf-8") if src_path.exists() else "",
                         height=480, label_visibility="collapsed")
-    if st.button("💾 บันทึกสไตล์", type="primary"):
-        style_path.write_text(text, encoding="utf-8")
+    c_save, c_reset = st.columns([1, 4])
+    if c_save.button("💾 บันทึกสไตล์", type="primary"):
+        style_path.write_text(text, encoding="utf-8")  # เก็บแยกไฟล์ จะได้ไม่ชนกับตอนดึงอัปเดต
         for k in [k for k in st.session_state if k.startswith("cap_")]:
             del st.session_state[k]
         st.success("บันทึกแล้ว")
+    if style_path.exists() and c_reset.button("↩️ กลับไปใช้สไตล์เริ่มต้น"):
+        style_path.unlink()
+        for k in [k for k in st.session_state if k.startswith("cap_")]:
+            del st.session_state[k]
+        st.rerun()
 
 # ---------- insights ----------
 with tab_insights:
@@ -490,12 +498,16 @@ with tab_setup:
     with st.expander("4. ตัวเลือกอื่น"):
         with st.form("f_opts"):
             ppd = st.number_input("จำนวนโพสต์ต่อวัน", 1, 10, autopost.POSTS_PER_DAY)
+            langs = ["English", "ไทย"]
+            cur = os.getenv("POST_LANGUAGE", "English")
+            lang = st.selectbox("ภาษาแคปชัน", langs, index=langs.index(cur) if cur in langs else 0)
             days = st.number_input("ตั้งโพสต์ล่วงหน้ากี่วัน", 1, 28, autopost.SCHEDULE_DAYS,
                                    help="กดตั้งเวลาโพสต์ครั้งเดียว ได้โพสต์ครบหลายวัน เช่น 7 = เปิดโปรแกรมกดสัปดาห์ละครั้ง")
             disc = st.text_input("ป้ายบอกว่าเป็นภาพ AI ท้ายโพสต์", autopost.AI_DISCLOSURE,
                                  help="Meta กำหนดให้บอกว่าภาพสมจริงสร้างด้วย AI — ไม่แนะนำให้ลบ")
             if st.form_submit_button("💾 บันทึก", type="primary"):
-                save_env({"POSTS_PER_DAY": str(ppd), "SCHEDULE_DAYS": str(days), "AI_DISCLOSURE": disc})
+                save_env({"POSTS_PER_DAY": str(ppd), "SCHEDULE_DAYS": str(days), "AI_DISCLOSURE": disc,
+                          "POST_LANGUAGE": lang})
                 st.session_state["setup_msg"] = "บันทึกตัวเลือกแล้ว"
                 st.rerun()
 

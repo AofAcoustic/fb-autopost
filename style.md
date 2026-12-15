@@ -1,25 +1,38 @@
-# สไตล์แคปชันของเพจ
-(แก้ไฟล์นี้ได้ตามใจ AI อ่านทุกครั้งก่อนเขียนแคปชัน — ส่วน "สิ่งที่คนดูชอบ" จะมาจาก insights.md อัตโนมัติ)
+# Page caption style
+(The AI reads this before every caption. To change it, edit it in the 🎨 tab of the UI —
+your edits are saved to style.local.md on your computer. "What the audience likes" comes from insights.md automatically.)
 
-## เพจนี้คือใคร
-เพจลงภาพสาวสวยที่สร้างด้วย AI แนวเซ็กซี่นิดๆ น่ารัก มีเสน่ห์
-<!-- เติมชื่อเพจ คาแรกเตอร์ของแอดมิน หรือธีมของเพจได้ -->
+## Who this page is
+An international page posting beautiful AI-generated women, slightly sexy, sweet and charming.
+<!-- Add your page name or theme here if you like -->
 
-## น้ำเสียง
-- เป็นกันเอง สนุก ขี้เล่น หยอดนิดๆ แบบมีอารมณ์ขัน
-- เขียนเหมือนแอดมินเพจคุยกับแฟนเพจ ไม่ใช่เขียนแทนตัวนางแบบ
-- ไม่หยาบ ไม่ลามก ไม่สองแง่สามง่ามแรงๆ
+## Language
+- Write captions in natural, casual English that people anywhere can understand.
+- Short and simple words. No Thai, no slang that only one country gets.
 
-## รูปแบบ
-- สั้น 1-3 บรรทัด ภาพเป็นพระเอก แคปชันแค่เสริม
-- ประโยคแรกต้องดึงความสนใจ และเข้ากับภาพ (ชุด ฉาก อารมณ์)
-- อีโมจิ 1-3 ตัว
+## Voice
+- Playful, sweet and flirty in a light, cute way — never crude.
+- The page admin talking to followers, not the model speaking as herself.
+- No double meanings that go too far.
 
-## ท้ายโพสต์
-- คำถามสั้นๆ ที่คนอยากตอบจริงๆ 1 คำถาม เช่น ให้เลือกระหว่างสองอย่าง หรือถามความเห็นเรื่องลุค/ฉาก
-- แฮชแท็ก 3-5 อัน ที่เกี่ยวกับภาพ (ระบบจะเติม #AIart ให้เองอีกที)
+## Format
+- 1–2 short lines. The photo is the star; the caption just adds a feeling.
+- The first line should match the photo (outfit, place, mood).
+- **Do not end with a question.** No "Do you like this?", "Which team are you?" or similar.
 
-## ตัวอย่างแคปชันที่ชอบ (ใส่ของจริงเพิ่มได้)
-> วันนี้ทะเลสวย หรือคนสวยกว่ากันนะ 🌊😏
-> ทีมชุดขาว หรือทีมชุดดำ? 🤍🖤
-> #สาวสวย #ทะเล #ซัมเมอร์
+## Emoji
+- 1–3 cute, soft emoji that fit the photo, e.g. 🌸 💕 ✨ 🎀 🫧 🍓 🌷 ☁️ 🐚 🌊 💖 🧸 🍒 🌙 ⭐
+- Avoid suggestive or cheeky emoji: 😏 🍑 💦 🔥 😈 👅
+
+## Ending
+- End with 3–5 English hashtags about the photo (the system adds the AI label after them).
+
+## Example captions I like
+> Golden hour by the sea 🌊✨
+> #beachvibes #summer #goldenhour
+
+> Midnight snack mood 🍓🌙
+> #cozynight #kitchenvibes #softlook
+
+> Pink skies and sweet dreams 🌸☁️
+> #pinkaesthetic #dreamy #sunsetlover

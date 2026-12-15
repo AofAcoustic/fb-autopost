@@ -4,3 +4,5 @@ token.json
 __pycache__/
 .venv/
 images/
+style.local.md
+style.backup.md

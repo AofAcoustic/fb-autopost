@@ -3,7 +3,17 @@ chcp 65001 >nul
 cd /d "%~dp0"
 title fb-autopost
 
-where git >nul 2>nul && git pull --ff-only -q
+where git >nul 2>nul
+if not errorlevel 1 (
+  rem A locally edited style.md blocks updates: back it up, then restore it
+  git diff --quiet -- style.md
+  if errorlevel 1 (
+    copy /y style.md style.backup.md >nul
+    git checkout -- style.md
+    echo [fb-autopost] Your old style.md was saved as style.backup.md
+  )
+  git pull --ff-only -q
+)
 
 if not exist .venv\Scripts\python.exe (
   echo [fb-autopost] First run: installing, please wait...

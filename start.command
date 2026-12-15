@@ -2,7 +2,14 @@
 # ดับเบิลคลิกเพื่อเปิดหน้า fb-autopost (Mac)
 cd "$(dirname "$0")" || exit 1
 
-command -v git >/dev/null && git pull --ff-only -q
+if command -v git >/dev/null; then
+  # style.md ที่แก้ในเครื่องจะทำให้ดึงอัปเดตไม่ได้: สำรองไว้แล้วคืนค่าก่อน
+  if ! git diff --quiet -- style.md 2>/dev/null; then
+    cp style.md style.backup.md && git checkout -- style.md
+    echo "[fb-autopost] style.md เดิมสำรองไว้ที่ style.backup.md"
+  fi
+  git pull --ff-only -q
+fi
 
 if [ ! -x .venv/bin/python ]; then
   echo "[fb-autopost] ครั้งแรก: กำลังติดตั้ง รอสักครู่..."

@@ -15,7 +15,9 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
-STYLE_PATH = Path(os.getenv("STYLE_FILE", "style.md"))
+ROOT = Path(__file__).parent
+STYLE_PATH = ROOT / "style.md"              # สไตล์เริ่มต้น (มากับโค้ด)
+STYLE_LOCAL_PATH = ROOT / "style.local.md"  # สไตล์ที่ผู้ใช้แก้เอง (ไม่ขึ้น GitHub) ใช้ก่อนถ้ามี
 INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
 FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
@@ -90,9 +92,10 @@ CAPTION_SYSTEM = """คุณเป็นแอดมินเพจ Facebook �
 
 กฎที่ต้องทำตามเสมอ (กฎของ Facebook — ถ้าผิด เพจโดนลดการมองเห็นหรือโดนแบน):
 - เซ็กซี่ได้แค่ระดับขี้เล่น หยอดเบาๆ ห้ามมีคำลามก ห้ามสื่อถึงเพศสัมพันธ์ ห้ามชวนทักไปคุยเรื่องทางเพศหรือขายเนื้อหา
-- ห้าม engagement bait เช่น "กดไลก์ถ้า...", "แชร์เลย", "พิมพ์ 1 ถ้าชอบ" (Facebook ลดการมองเห็นโพสต์แบบนี้) ให้ใช้คำถามเปิดที่คนอยากตอบจริงๆ แทน
+- ห้าม engagement bait เช่น "like if...", "share this", "type 1 if..." (Facebook ลดการมองเห็นโพสต์แบบนี้)
+- ห้ามปิดท้ายด้วยคำถาม ถ้า style guide ไม่ได้สั่งให้มี
 - ห้ามอ้างว่าเป็นคนจริง ห้ามใส่ชื่อ อายุ หรือที่อยู่ของ "นางแบบ"
-- เขียนเป็นภาษา{lang}
+- แคปชันและแฮชแท็กต้องเป็นภาษา {lang} เท่านั้น (แท็กลักษณะภาพ tags เขียนเป็นภาษาไทยได้)
 
 ภาพที่ห้ามโพสต์ (ให้ skip = true และบอกเหตุผล ไม่ต้องเขียนแคปชัน):
 - คนในภาพดูอาจอายุต่ำกว่า 18 ปี หรือมีบริบทนักเรียน/เด็ก เช่น ชุดนักเรียน ห้องเรียน กระเป๋านักเรียน ของเล่นเด็ก
@@ -107,9 +110,9 @@ CAPTION_ASK = "เขียนแคปชันและติดแท็ก�
 
 def caption_system() -> str:
     return CAPTION_SYSTEM.format(
-        style=_read(STYLE_PATH) or "เป็นกันเอง สนุก สั้น",
+        style=_read(STYLE_LOCAL_PATH) or _read(STYLE_PATH) or "playful, sweet, short",
         insights=_read(INSIGHTS_PATH) or "(ยังไม่มีข้อมูล)",
-        lang=os.getenv("POST_LANGUAGE", "ไทย"),
+        lang=os.getenv("POST_LANGUAGE", "English"),
     )
 
 
