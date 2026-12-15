@@ -68,29 +68,46 @@ def graph(p: dict, cfg: dict, prefix: str) -> dict:
     }
 
 
+def build(folder: Path) -> list[tuple[Path, dict]]:
+    """Write NN_name.json next to every NN_name.txt in folder; return [(json_path, job)]."""
+    cfg = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+    files = sorted(Path(folder).glob("*.txt"))
+    if not files:
+        raise ValueError(f"no .txt prompt files in {folder}")
+    out = []
+    for f in files:
+        p = parse(f)
+        if not p["positive"] or not p["negative"]:
+            raise ValueError(f"{f.name}: needs a prompt and a ---negative--- section")
+        job = {"prompt": graph(p, cfg, f"{Path(folder).name}/{f.stem}")}
+        path = f.with_suffix(".json")
+        path.write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")
+        json.loads(path.read_text(encoding="utf-8"))  # make sure it parses
+        out.append((path, job))
+    return out
+
+
+def send(url: str, job: dict) -> str:
+    """Queue one job on ComfyUI; return its prompt_id."""
+    req = urllib.request.Request(url.rstrip("/") + "/prompt", data=json.dumps(job).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())["prompt_id"]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", type=Path)
     ap.add_argument("--send", metavar="URL", help="ComfyUI address, e.g. http://127.0.0.1:8188")
     args = ap.parse_args()
-    cfg = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
-    files = sorted(args.folder.glob("*.txt"))
-    if not files:
-        sys.exit(f"no .txt prompt files in {args.folder}")
-    for f in files:
-        p = parse(f)
-        if not p["positive"] or not p["negative"]:
-            sys.exit(f"{f.name}: needs a prompt and a ---negative--- section")
-        job = {"prompt": graph(p, cfg, f"{args.folder.name}/{f.stem}")}
-        out = f.with_suffix(".json")
-        out.write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")
-        json.loads(out.read_text(encoding="utf-8"))  # make sure it parses
-        print(f"OK  {out.name}")
+    try:
+        jobs = build(args.folder)
+    except ValueError as e:
+        sys.exit(str(e))
+    for path, job in jobs:
+        print(f"OK  {path.name}")
         if args.send:
-            req = urllib.request.Request(args.send.rstrip("/") + "/prompt", data=json.dumps(job).encode(),
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                print("    queued:", json.loads(r.read()).get("prompt_id"))
+            print("    queued:", send(args.send, job))
 
 
 if __name__ == "__main__":

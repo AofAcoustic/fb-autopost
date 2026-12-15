@@ -133,11 +133,82 @@ with st.sidebar:
     st.caption("ถ้าใช้ GitHub Actions ด้วย: หลังรันจริงจากหน้านี้ ให้ commit และ push `data/posts.json` "
                "ไม่อย่างนั้นรอบถัดไปบน GitHub จะไม่รู้ว่ามีโพสต์ไหนตั้งไว้แล้ว")
 
-tab_home, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
-    ["🏠 ภาพรวม", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
+tab_home, tab_gen, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
+    ["🏠 ภาพรวม", "🖼️ สร้างภาพ", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
 
 df = posts_df()
 now = autopost.now()
+
+# ---------- สร้างภาพ (ComfyUI) ----------
+with tab_gen:
+    import comfy
+
+    st.caption("ส่งชุด prompt เข้า ComfyUI ในเครื่องนี้ แล้วดึงภาพที่เสร็จเข้า Inbox ให้รอโพสต์")
+    c1, c2 = st.columns([3, 1])
+    curl = c1.text_input("ที่อยู่ ComfyUI", comfy.url(), help="ปกติคือ http://127.0.0.1:8188")
+    if curl.rstrip("/") != comfy.url():
+        os.environ["COMFYUI_URL"] = curl.strip()
+        from dotenv import set_key
+        (ROOT / ".env").touch(exist_ok=True)
+        set_key(str(ROOT / ".env"), "COMFYUI_URL", curl.strip(), quote_mode="never")
+    try:
+        comfy.ping()
+        online = True
+        c2.success(f"ComfyUI ออนไลน์ ✅ คิว {comfy.queue_size()}")
+    except Exception:  # noqa: BLE001
+        online = False
+        c2.error("ต่อ ComfyUI ไม่ได้ — เปิด ComfyUI ก่อน")
+
+    sets = comfy.list_sets()
+    up = st.file_uploader("เพิ่มชุด prompt จากไฟล์ zip (ที่ได้จาก Claude)", type=["zip"], key="set_zip")
+    if up is not None and st.session_state.get("set_zip_done") != up.file_id:
+        try:
+            name, n = comfy.import_zip(up.getvalue(), up.name)
+            st.session_state["set_zip_done"] = up.file_id
+            st.success(f"เพิ่มชุด {name} แล้ว ({n} ภาพ)")
+            sets = comfy.list_sets()
+        except Exception as e:  # noqa: BLE001
+            st.error(f"เพิ่มไม่ได้: {e}")
+
+    if not sets:
+        st.info("ยังไม่มีชุด prompt — ขอ Claude ทำชุดใหม่ แล้วอัปโหลด zip ด้านบน")
+    else:
+        pick = st.selectbox("เลือกชุด", sets)
+        files = sorted((comfy.SETS_DIR / pick).glob("*.txt"))
+        st.caption(" · ".join(f.stem for f in files))
+        b1, b2 = st.columns(2)
+        if b1.button(f"🚀 ส่ง {len(files)} ภาพเข้า ComfyUI", type="primary", disabled=not online,
+                     use_container_width=True):
+            try:
+                n = comfy.queue_set(pick)
+                st.success(f"ส่งเข้าคิวแล้ว {n} ภาพ (สุ่ม seed ใหม่ทุกครั้ง กดซ้ำได้ภาพใหม่)")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"ส่งไม่ได้: {__import__('ai').api_error(e)}")
+        if b2.button("📥 ดึงภาพที่เสร็จเข้า Inbox", disabled=not online, use_container_width=True):
+            try:
+                got, pending = comfy.fetch_done(images.inbox_dir())
+                st.success(f"ดึงมา {got} ภาพ" + (f" — ยังรออีก {pending} ภาพ" if pending else ""))
+                st.cache_data.clear()
+            except Exception as e:  # noqa: BLE001
+                st.error(f"ดึงไม่ได้: {e}")
+
+    jobs = comfy.load_jobs()
+    if jobs:
+        label = {"queued": "⏳ รอ", "done": "✅ เข้า Inbox แล้ว", "error": "❌ error"}
+        st.dataframe(pd.DataFrame([{"ชุด": j["set"], "ภาพ": j["scene"], "สถานะ": label.get(j["status"], j["status"]),
+                                    "ส่งเมื่อ": j["queued_at"].replace("T", " ")} for j in reversed(jobs[-30:])]),
+                     hide_index=True, use_container_width=True)
+        recent = [f for j in reversed(jobs) for f in j["files"]][:12]
+        shown = [f for f in recent if (images.inbox_dir() / f).exists()]
+        if shown:
+            st.markdown("**ภาพใหม่ใน Inbox** — ไม่ชอบภาพไหนกด 🗑️ ย้ายไป rejected")
+            cols = st.columns(4)
+            for i, f in enumerate(shown):
+                with cols[i % 4]:
+                    st.image(str(images.inbox_dir() / f), use_container_width=True)
+                    if st.button("🗑️", key=f"rej_{f}"):
+                        images._move(images.inbox_dir() / f, images.rejected_dir())
+                        st.rerun()
 
 # ---------- ภาพรวม ----------
 with tab_home:
