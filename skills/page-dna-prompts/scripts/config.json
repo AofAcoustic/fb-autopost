@@ -1,0 +1,24 @@
+{
+  "unet_name": "Krea2\\ACX_Krea2_Realism_v10_bf16.safetensors",
+  "clip_name": "Huihui-Qwen3-VL-4B-Instruct-abliterated.safetensors",
+  "clip_type": "krea2",
+  "vae_name": "wan_2.1_vae.safetensors",
+  "lora_name": "Krea2\\GrokStyle_Thai_woman_pro_01_krea2_3366348_epoch_20.safetensors",
+  "lora_strength": 0.8,
+  "sampler_name": "euler",
+  "scheduler": "simple",
+  "cfg": 1.0,
+  "steps": 20,
+  "split_step": 10,
+  "upscale_method": "bicubic",
+  "upscale_by": 1.5,
+  "sizes": {
+    "2:3": [816, 1216],
+    "9:16": [768, 1344],
+    "3:2": [1216, 816],
+    "16:9": [1344, 768],
+    "1:1": [1024, 1024],
+    "4:5": [896, 1120]
+  },
+  "default_ratio": "2:3"
+}
