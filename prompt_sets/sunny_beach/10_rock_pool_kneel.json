@@ -1,0 +1,162 @@
+{
+  "prompt": {
+    "1": {
+      "class_type": "UNETLoader",
+      "inputs": {
+        "unet_name": "Krea2\\ACX_Krea2_Realism_v10_bf16.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+        "clip_name": "Huihui-Qwen3-VL-4B-Instruct-abliterated.safetensors",
+        "type": "krea2"
+      }
+    },
+    "3": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "wan_2.1_vae.safetensors"
+      }
+    },
+    "4": {
+      "class_type": "LoraLoader",
+      "inputs": {
+        "model": [
+          "1",
+          0
+        ],
+        "clip": [
+          "2",
+          0
+        ],
+        "lora_name": "Krea2\\GrokStyle_Thai_woman_pro_01_krea2_3366348_epoch_20.safetensors",
+        "strength_model": 0.8,
+        "strength_clip": 0.8
+      }
+    },
+    "5": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": [
+          "4",
+          1
+        ],
+        "text": "raw 35mm film snapshot, amateur photo, ungraded, visible film grain, slightly faded colours, imperfect focus, slight tilt, real skin texture with pores, candid, overexposed highlights, hazy sunlight\n\nHigh angle looking down at her from standing height. The subject is a beautiful 25-year-old East Asian woman, a mature adult woman with adult facial features, fair porcelain skin with visible pores, light freckles and natural flushed cheeks, a soft round face, glossy plump rosy pink lips, dark brown eyes, and long dark hair with wispy see-through bangs, damp messy strands stuck to her skin, with a curvy full-figured adult body. She wears a cobalt blue bikini with white piping, opaque and fully covering, with clear beads of sea water on her skin. She kneels upright in a shallow rock pool with her hands resting on her thighs. Dark volcanic rocks, tiny fish shadows in the clear water and seaweed at the edges. Harsh overhead midday sun blows out the sky into near white and throws short hard shadows under her chin. Her face and eyes are the sharpest point. Lips slightly parted, a calm heavy-lidded stare straight into the lens. Only her, no other people."
+      }
+    },
+    "6": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": [
+          "4",
+          1
+        ],
+        "text": "child, teenager, schoolgirl, school uniform, young-looking, childlike face, petite body, nude, topless, nipples, areola, see-through fabric, sheer fabric, wardrobe malfunction, genitals, cameltoe, sexual act, explicit, spread legs, crotch focus, milky liquid, extra person, crowd, duplicate person, extra fingers, extra limbs, malformed face, plastic skin, airbrushed, studio lighting, readable text, logo, watermark, celebrity likeness"
+      }
+    },
+    "7": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+        "width": 816,
+        "height": 1216,
+        "batch_size": 1
+      }
+    },
+    "8": {
+      "class_type": "KSamplerAdvanced",
+      "inputs": {
+        "model": [
+          "4",
+          0
+        ],
+        "noise_seed": 57581674723815,
+        "steps": 20,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "positive": [
+          "5",
+          0
+        ],
+        "negative": [
+          "6",
+          0
+        ],
+        "add_noise": "enable",
+        "latent_image": [
+          "7",
+          0
+        ],
+        "start_at_step": 0,
+        "end_at_step": 10,
+        "return_with_leftover_noise": "enable"
+      }
+    },
+    "9": {
+      "class_type": "LatentUpscaleBy",
+      "inputs": {
+        "samples": [
+          "8",
+          0
+        ],
+        "upscale_method": "bicubic",
+        "scale_by": 1.5
+      }
+    },
+    "10": {
+      "class_type": "KSamplerAdvanced",
+      "inputs": {
+        "model": [
+          "4",
+          0
+        ],
+        "noise_seed": 57581674723815,
+        "steps": 20,
+        "cfg": 1.0,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "positive": [
+          "5",
+          0
+        ],
+        "negative": [
+          "6",
+          0
+        ],
+        "add_noise": "enable",
+        "latent_image": [
+          "9",
+          0
+        ],
+        "start_at_step": 10,
+        "end_at_step": 20,
+        "return_with_leftover_noise": "disable"
+      }
+    },
+    "11": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": [
+          "10",
+          0
+        ],
+        "vae": [
+          "3",
+          0
+        ]
+      }
+    },
+    "12": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": [
+          "11",
+          0
+        ],
+        "filename_prefix": "sunny_beach/10_rock_pool_kneel"
+      }
+    }
+  }
+}
