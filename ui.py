@@ -32,7 +32,7 @@ def run(*args: str) -> None:
                            capture_output=True, text=True)
         st.code((p.stdout + p.stderr).strip() or "(ไม่มีข้อความ)", language=None)
         s.update(label=f"{' '.join(args)} — {'สำเร็จ' if p.returncode == 0 else 'มีข้อผิดพลาด'}",
-                 state="complete" if p.returncode == 0 else "error")
+                 state="complete" if p.returncode == 0 else "error", expanded=p.returncode != 0)
     st.cache_data.clear()
 
 
@@ -245,15 +245,166 @@ with tab_insights:
                 "แล้วกด 🧠 วิเคราะห์ความชอบ")
 
 # ---------- ตั้งค่า ----------
+ENV_PATH = ROOT / ".env"
+
+
+ALLOW_EMPTY = {"AI_DISCLOSURE"}
+
+
+def save_env(values: dict[str, str]) -> None:
+    """เขียนค่าลง .env (ค่าว่าง = คงค่าเดิม ยกเว้นคีย์ใน ALLOW_EMPTY) แล้วโหลดใหม่"""
+    from dotenv import set_key
+
+    ENV_PATH.touch(exist_ok=True)
+    for k, v in values.items():
+        v = v.strip()
+        if v or k in ALLOW_EMPTY:
+            set_key(str(ENV_PATH), k, v, quote_mode="never")
+            os.environ[k] = v
+    import importlib
+    importlib.reload(autopost)
+    st.cache_data.clear()
+
+
+def folder_id(text: str) -> str:
+    """รับได้ทั้ง ID และลิงก์โฟลเดอร์ Google Drive"""
+    text = text.strip()
+    if "/folders/" in text:
+        text = text.split("/folders/")[1]
+    return text.split("?")[0].split("/")[0]
+
+
+def is_set(k: str) -> bool:
+    return bool(os.getenv(k))
+
+
 with tab_setup:
-    st.write("สถานะการตั้งค่า (ค่าจริงอยู่ในไฟล์ `.env` — หน้านี้ไม่แสดงคีย์)")
-    for name, ok in setup_status().items():
-        st.write(("✅ " if ok else "❌ ") + name)
-    st.write(f"จำนวนโพสต์ต่อวัน: **{autopost.POSTS_PER_DAY}**  ·  เขตเวลา: **{autopost.TZ.key}**  ·  "
-             f"ป้าย AI ท้ายโพสต์: **{autopost.AI_DISCLOSURE or '(ปิด)'}**")
-    if not (ROOT / "token.json").exists():
-        st.info("ยังไม่ได้ล็อกอิน Google: วาง `client_secret.json` ในโฟลเดอร์โปรเจกต์ แล้วกดปุ่มด้านล่าง "
-                "(เบราว์เซอร์จะเปิดให้ล็อกอิน)")
-        if st.button("🔑 ล็อกอิน Google Drive"):
+    st.write("กรอกครั้งเดียว ระบบเก็บไว้ในไฟล์ `.env` บนเครื่องคุณ (ไม่ขึ้น GitHub) "
+             "ช่องคีย์ที่ตั้งไว้แล้วเว้นว่างได้ จะใช้ค่าเดิม")
+    if msg := st.session_state.pop("setup_msg", None):
+        st.success(msg)
+
+    # 1) Claude
+    with st.expander(("✅ " if is_set("ANTHROPIC_API_KEY") else "❌ ") + "1. Claude API key",
+                     expanded=not is_set("ANTHROPIC_API_KEY")):
+        st.markdown("สร้างที่ https://console.anthropic.com → **API Keys** → Create Key (ต้องเติมเครดิตก่อน)")
+        with st.form("f_claude"):
+            key = st.text_input("ANTHROPIC_API_KEY", type="password",
+                                placeholder="ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if is_set("ANTHROPIC_API_KEY") else "sk-ant-…")
+            c1, c2 = st.columns(2)
+            save, test = c1.form_submit_button("💾 บันทึก", type="primary"), c2.form_submit_button("🧪 ทดสอบ")
+        if save:
+            save_env({"ANTHROPIC_API_KEY": key})
+            st.session_state["setup_msg"] = "บันทึกคีย์ Claude แล้ว"
+            st.rerun()
+        if test:
+            try:
+                import anthropic
+                anthropic.Anthropic().models.retrieve(os.getenv("CLAUDE_MODEL", "claude-opus-5-5"))
+                st.success("เชื่อมต่อ Claude ได้ ✅")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"เชื่อมต่อไม่ได้: {e}")
+
+    # 2) Facebook
+    with st.expander(("✅ " if is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID") else "❌ ") + "2. Facebook Page",
+                     expanded=not (is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID"))):
+        st.markdown(
+            "1. ไปที่ https://developers.facebook.com → **My Apps** → สร้างแอป (แบบ Business) "
+            "แล้วเปิด **App settings → Basic** คัดลอก **App ID** และ **App Secret**\n"
+            "2. เปิด [Graph API Explorer](https://developers.facebook.com/tools/explorer/) เลือกแอปของคุณ "
+            "เพิ่มสิทธิ์ `pages_show_list` `pages_manage_posts` `pages_read_engagement` `pages_read_user_content` "
+            "แล้วกด **Generate Access Token** → คัดลอก token\n"
+            "3. วางด้านล่าง ระบบจะแปลงเป็น token ที่ไม่หมดอายุและหาเพจให้เอง")
+        with st.form("f_fb"):
+            c1, c2 = st.columns(2)
+            app_id = c1.text_input("App ID")
+            app_secret = c2.text_input("App Secret", type="password", help="ใช้ครั้งเดียวตอนแปลง token ไม่ได้บันทึกไว้")
+            short = st.text_input("User Access Token จาก Graph API Explorer", type="password")
+            find = st.form_submit_button("🔎 หาเพจของฉัน", type="primary")
+        if find:
+            import facebook
+            try:
+                st.session_state["fb_pages"] = facebook.long_lived_pages(app_id.strip(), app_secret.strip(), short.strip())
+            except Exception as e:  # noqa: BLE001
+                st.error(f"ไม่สำเร็จ: {e}")
+        pages = st.session_state.get("fb_pages")
+        if pages == []:
+            st.warning("ไม่พบเพจ — ตอน Generate Access Token ต้องเลือกให้สิทธิ์กับเพจด้วย")
+        elif pages:
+            choice = st.selectbox("เลือกเพจ", pages, format_func=lambda p: f"{p['name']} ({p['id']})")
+            if st.button("💾 ใช้เพจนี้", type="primary"):
+                save_env({"FB_PAGE_ID": choice["id"], "FB_PAGE_TOKEN": choice["access_token"]})
+                del st.session_state["fb_pages"]
+                st.session_state["setup_msg"] = f"เชื่อมเพจ {choice['name']} แล้ว"
+                st.rerun()
+        if is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID") and st.button("🧪 ทดสอบเพจ"):
+            import facebook
+            try:
+                st.success(f"เชื่อมต่อเพจ **{facebook.page_name(os.environ['FB_PAGE_ID'], os.environ['FB_PAGE_TOKEN'])}** ได้ ✅")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"เชื่อมต่อไม่ได้: {e}")
+
+    # 3) Google Drive
+    secret_ok = (ROOT / os.getenv("GOOGLE_CLIENT_SECRET_FILE", "client_secret.json")).exists()
+    token_ok = (ROOT / os.getenv("GOOGLE_TOKEN_FILE", "token.json")).exists()
+    folders_ok = is_set("DRIVE_INBOX_FOLDER_ID") and is_set("DRIVE_ARCHIVE_FOLDER_ID")
+    with st.expander(("✅ " if token_ok and folders_ok else "❌ ") + "3. Google Drive",
+                     expanded=not (token_ok and folders_ok)):
+        st.markdown("**ก. โฟลเดอร์** — สร้างโฟลเดอร์ Inbox กับ Archive ใน Drive แล้ววางลิงก์โฟลเดอร์ (หรือ ID)")
+        with st.form("f_folders"):
+            inbox_in = st.text_input("ลิงก์โฟลเดอร์ Inbox", value=os.getenv("DRIVE_INBOX_FOLDER_ID", ""))
+            archive_in = st.text_input("ลิงก์โฟลเดอร์ Archive", value=os.getenv("DRIVE_ARCHIVE_FOLDER_ID", ""))
+            if st.form_submit_button("💾 บันทึกโฟลเดอร์", type="primary"):
+                save_env({"DRIVE_INBOX_FOLDER_ID": folder_id(inbox_in),
+                          "DRIVE_ARCHIVE_FOLDER_ID": folder_id(archive_in)})
+                st.session_state["setup_msg"] = "บันทึกโฟลเดอร์แล้ว"
+                st.rerun()
+
+        st.markdown(("✅ " if secret_ok else "") + "**ข. ไฟล์ client_secret.json**")
+        with st.popover("วิธีเอาไฟล์นี้"):
+            st.markdown(
+                "1. https://console.cloud.google.com → สร้างโปรเจกต์\n"
+                "2. **APIs & Services → Library** → เปิด **Google Drive API**\n"
+                "3. **OAuth consent screen** → External → ใส่อีเมลตัวเอง → **Publish app** "
+                "(ถ้าไม่ publish ต้องล็อกอินใหม่ทุก 7 วัน)\n"
+                "4. **Credentials → Create Credentials → OAuth client ID → Desktop app** → Download JSON")
+        up = st.file_uploader("อัปโหลดไฟล์ JSON ที่ดาวน์โหลดมา", type="json", label_visibility="collapsed")
+        if up is not None:
+            import json
+            try:
+                data = json.loads(up.getvalue())
+                if "installed" not in data:
+                    st.error("ไฟล์นี้ไม่ใช่ OAuth client แบบ Desktop app — สร้างใหม่โดยเลือกประเภท Desktop app")
+                else:
+                    (ROOT / "client_secret.json").write_bytes(up.getvalue())
+                    st.success("บันทึก client_secret.json แล้ว")
+                    secret_ok = True
+            except json.JSONDecodeError:
+                st.error("อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ JSON ที่ดาวน์โหลดจาก Google Cloud")
+
+        st.markdown(("✅ " if token_ok else "") + "**ค. ล็อกอิน Google**")
+        st.caption("เบราว์เซอร์จะเปิดแท็บใหม่ให้ล็อกอิน ถ้าเจอคำเตือนว่าแอปยังไม่ผ่านการตรวจสอบ "
+                   "ให้กด Advanced → Continue (เป็นแอปของคุณเอง)")
+        if st.button("🔑 ล็อกอิน Google Drive", disabled=not secret_ok,
+                     help=None if secret_ok else "อัปโหลด client_secret.json ก่อน"):
             run("drive-login")
-    st.caption("วิธีเอาคีย์แต่ละตัว ดูใน README.md")
+            st.rerun()
+        if token_ok and folders_ok and st.button("🧪 ทดสอบ Drive"):
+            try:
+                import drive
+                st.success(f"เชื่อมต่อ Drive ได้ ✅ — มีรูปใน Inbox {len(drive.list_inbox_images(100))} รูป")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"เชื่อมต่อไม่ได้: {e}")
+
+    # 4) ตัวเลือกอื่น
+    with st.expander("4. ตัวเลือกอื่น"):
+        with st.form("f_opts"):
+            ppd = st.number_input("จำนวนโพสต์ต่อวัน", 1, 10, autopost.POSTS_PER_DAY)
+            disc = st.text_input("ป้ายบอกว่าเป็นภาพ AI ท้ายโพสต์", autopost.AI_DISCLOSURE,
+                                 help="Meta กำหนดให้บอกว่าภาพสมจริงสร้างด้วย AI — ไม่แนะนำให้ลบ")
+            if st.form_submit_button("💾 บันทึก", type="primary"):
+                save_env({"POSTS_PER_DAY": str(ppd), "AI_DISCLOSURE": disc})
+                st.session_state["setup_msg"] = "บันทึกตัวเลือกแล้ว"
+                st.rerun()
+
+    st.caption("ถ้าจะให้ GitHub Actions รันเองทุกวันด้วย ต้องใส่ค่าเดียวกันใน GitHub → Settings → Secrets (ดู README.md)")

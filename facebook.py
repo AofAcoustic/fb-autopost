@@ -57,3 +57,24 @@ def get_stats(object_id: str, is_post: bool = True, comment_limit: int = 25) -> 
             ) if c.get("message")
         ][:5],
     }
+
+
+def long_lived_pages(app_id: str, app_secret: str, short_user_token: str) -> list[dict]:
+    """แปลง user token อายุสั้นเป็นแบบอายุยาว แล้วคืนรายการเพจ [{id, name, access_token}]
+    Page token ที่ได้จาก user token อายุยาวจะไม่หมดอายุตามเวลา"""
+    r = requests.get(f"{GRAPH}/oauth/access_token", params={
+        "grant_type": "fb_exchange_token",
+        "client_id": app_id,
+        "client_secret": app_secret,
+        "fb_exchange_token": short_user_token,
+    }, timeout=60)
+    long_token = _check(r)["access_token"]
+    r = requests.get(f"{GRAPH}/me/accounts", params={
+        "fields": "id,name,access_token,tasks", "access_token": long_token, "limit": 100,
+    }, timeout=60)
+    return _check(r).get("data", [])
+
+
+def page_name(page_id: str, token: str) -> str:
+    r = requests.get(f"{GRAPH}/{page_id}", params={"fields": "name", "access_token": token}, timeout=30)
+    return _check(r)["name"]
