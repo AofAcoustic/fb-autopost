@@ -71,7 +71,9 @@ class ImageTags(BaseModel):
 
 
 class CaptionResult(BaseModel):
-    caption: str = Field(description="ข้อความโพสต์ที่พร้อมโพสต์ ไม่รวมแฮชแท็กบอกว่าเป็น AI")
+    skip: bool = Field(description="true ถ้าภาพนี้ห้ามโพสต์ตามกฎด้านล่าง")
+    skip_reason: str = Field(description="เหตุผลที่ห้ามโพสต์ สั้นๆ (ว่างถ้าโพสต์ได้)")
+    caption: str = Field(description="ข้อความโพสต์ที่พร้อมโพสต์ ไม่รวมแฮชแท็กบอกว่าเป็น AI (ว่างถ้า skip)")
     tags: ImageTags
 
 
@@ -90,7 +92,14 @@ CAPTION_SYSTEM = """คุณเป็นแอดมินเพจ Facebook �
 - เซ็กซี่ได้แค่ระดับขี้เล่น หยอดเบาๆ ห้ามมีคำลามก ห้ามสื่อถึงเพศสัมพันธ์ ห้ามชวนทักไปคุยเรื่องทางเพศหรือขายเนื้อหา
 - ห้าม engagement bait เช่น "กดไลก์ถ้า...", "แชร์เลย", "พิมพ์ 1 ถ้าชอบ" (Facebook ลดการมองเห็นโพสต์แบบนี้) ให้ใช้คำถามเปิดที่คนอยากตอบจริงๆ แทน
 - ห้ามอ้างว่าเป็นคนจริง ห้ามใส่ชื่อ อายุ หรือที่อยู่ของ "นางแบบ"
-- เขียนเป็นภาษา{lang}"""
+- เขียนเป็นภาษา{lang}
+
+ภาพที่ห้ามโพสต์ (ให้ skip = true และบอกเหตุผล ไม่ต้องเขียนแคปชัน):
+- คนในภาพดูอาจอายุต่ำกว่า 18 ปี หรือมีบริบทนักเรียน/เด็ก เช่น ชุดนักเรียน ห้องเรียน กระเป๋านักเรียน ของเล่นเด็ก
+- เปลือย เห็นหัวนม อวัยวะเพศ หรือก้น หรือท่าทางที่สื่อถึงเพศสัมพันธ์
+- หน้าเหมือนคนดังหรือคนจริงที่รู้จัก
+ถ้าโพสต์ได้ ให้ skip = false และ skip_reason เป็นข้อความว่าง
+ห้ามเขียนแคปชันที่ชวนให้นึกถึงนักเรียน เด็ก หรือวัยเรียน แม้ภาพจะโพสต์ได้"""
 
 
 CAPTION_ASK = "เขียนแคปชันและติดแท็กให้ภาพนี้"
@@ -129,6 +138,8 @@ def caption_schema() -> dict:
         for name, field in model.model_fields.items():
             if isinstance(field.annotation, type) and issubclass(field.annotation, BaseModel):
                 props[name] = obj(field.annotation)
+            elif field.annotation is bool:
+                props[name] = {"type": "boolean", "description": field.description or name}
             else:
                 props[name] = {"type": "string", "description": field.description or name}
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}

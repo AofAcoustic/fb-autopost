@@ -26,6 +26,10 @@ def archive_dir() -> Path:
     return _dir("LOCAL_ARCHIVE_DIR", "images/archive")
 
 
+def rejected_dir() -> Path:
+    return _dir("LOCAL_REJECTED_DIR", "images/rejected")
+
+
 def _dir(env: str, default: str) -> Path:
     p = Path(os.path.expanduser(os.getenv(env, "").strip() or default))
     return p if p.is_absolute() else ROOT / p
@@ -54,13 +58,22 @@ def read(file_id: str) -> bytes:
     return drive.download(file_id)
 
 
+def reject(file_id: str) -> str | None:
+    """ย้ายภาพที่ไม่ผ่านกฎไปโฟลเดอร์ rejected (เฉพาะโฟลเดอร์ในเครื่อง) คืน path ปลายทาง"""
+    if not file_id.startswith("local:"):
+        return None
+    return str(_move(_local_path(file_id), rejected_dir()))
+
+
 def archive(file_id: str) -> None:
     if not file_id.startswith("local:"):
         import drive
         drive.move_to_archive(file_id)
         return
-    src = _local_path(file_id)
-    dest_dir = archive_dir()
+    _move(_local_path(file_id), archive_dir())
+
+
+def _move(src: Path, dest_dir: Path) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / src.name
     n = 1
@@ -68,6 +81,7 @@ def archive(file_id: str) -> None:
         dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
         n += 1
     shutil.move(str(src), str(dest))
+    return dest
 
 
 def ready() -> bool:

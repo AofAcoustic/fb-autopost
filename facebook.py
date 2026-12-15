@@ -9,11 +9,42 @@ import requests
 GRAPH = f"https://graph.facebook.com/{os.getenv('FB_GRAPH_VERSION', 'v24.0')}"
 
 
+# error ที่ทุกโพสต์จะเจอเหมือนกัน (token/สิทธิ์ของแอป) -> หยุดทั้งรอบ ไม่ต้องลองรูปต่อไป
+FATAL_CODES = {10, 102, 190, 200}
+NEEDED_SCOPES = {"pages_manage_posts", "pages_read_engagement"}
+
+
+class FacebookError(RuntimeError):
+    def __init__(self, message: str, code: int | None = None):
+        super().__init__(message)
+        self.code = code
+
+    @property
+    def fatal(self) -> bool:
+        return self.code in FATAL_CODES
+
+
 def _check(r: requests.Response) -> dict:
-    body = r.json()
+    try:
+        body = r.json()
+    except ValueError:
+        raise FacebookError(r.text[:300]) from None
     if r.status_code != 200 or "error" in body:
-        raise RuntimeError(body.get("error", {}).get("message", r.text))
+        err = body.get("error", {})
+        raise FacebookError(err.get("message", r.text), err.get("code"))
     return body
+
+
+def missing_scopes() -> set[str] | None:
+    """สิทธิ์ที่ token ยังไม่มี (None = เช็กไม่ได้)"""
+    token = os.environ["FB_PAGE_TOKEN"]
+    try:
+        r = requests.get(f"{GRAPH}/debug_token",
+                         params={"input_token": token, "access_token": token}, timeout=30)
+        scopes = set(_check(r).get("data", {}).get("scopes", []))
+    except Exception:  # noqa: BLE001
+        return None
+    return NEEDED_SCOPES - scopes
 
 
 def schedule_photo(image: bytes, filename: str, caption: str, publish_at: int) -> dict:

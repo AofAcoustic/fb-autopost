@@ -88,12 +88,21 @@ def cmd_schedule(dry_run: bool) -> None:
         return
 
     used = {r["drive_file_id"] for r in log}
-    queue = [f for f in images.list_inbox(len(slots) + len(used) + 5) if f["id"] not in used]
+    queue = [f for f in images.list_inbox(len(slots) + len(used) + 20) if f["id"] not in used]
     if len(queue) < len(slots):
         print(f"⚠️ รูปใน Inbox มี {len(queue)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
 
-    failures = 0
-    for (dt, why), f in zip(slots, queue):
+    if not dry_run:
+        missing = facebook.missing_scopes()
+        if missing:
+            print(f"⛔ Facebook token ยังไม่มีสิทธิ์ {', '.join(sorted(missing))} — ยังไม่ได้ส่งรูปให้ AI "
+                  "(ไม่เสียเงิน) แก้สิทธิ์ของแอปแล้วเชื่อมเพจใหม่ในแท็บ ⚙️ ตั้งค่า")
+            return
+
+    failures, si, qi = 0, 0, 0
+    while si < len(slots) and qi < len(queue):
+        (dt, why), f = slots[si], queue[qi]
+        qi += 1  # รูปถัดไป; ช่วงเวลาจะเลื่อนเมื่อโพสต์สำเร็จเท่านั้น
         if failures >= 3:
             print("⛔ ผิดพลาดติดกัน 3 รูป หยุดก่อน — แก้ตามข้อความ error ด้านบนแล้วลองใหม่ (รูปยังอยู่ใน Inbox)")
             break
@@ -101,13 +110,26 @@ def cmd_schedule(dry_run: bool) -> None:
         try:
             raw = images.read(f["id"])
             result = ai.caption_image(raw)
+            if result.skip:
+                where = None if dry_run else images.reject(f["id"])
+                print(f"🚫 ไม่โพสต์ภาพนี้: {result.skip_reason}"
+                      + (f" — ย้ายไป {where}" if where else ""), flush=True)
+                continue
             caption = result.caption + (f"\n\n{AI_DISCLOSURE}" if AI_DISCLOSURE else "")
             print(caption)
-            failures = 0
             if dry_run:
+                failures, si = 0, si + 1
                 continue
             image, name = fit_for_facebook(raw, f["name"])
             fb = facebook.schedule_photo(image, name, caption, int(dt.timestamp()))
+            failures, si = 0, si + 1
+        except facebook.FacebookError as e:
+            print(f"❌ Facebook ไม่รับ: {e}", flush=True)
+            if e.fatal:
+                print("⛔ เป็นปัญหาเรื่อง token/สิทธิ์ของแอป ทุกรูปจะเจอเหมือนกัน หยุดก่อน (รูปยังอยู่ใน Inbox)")
+                break
+            failures += 1
+            continue
         except Exception as e:  # noqa: BLE001 - ข้ามรูปนี้ ทำรูปต่อไป
             print(f"❌ ไม่สำเร็จ: {e}", flush=True)
             failures += 1

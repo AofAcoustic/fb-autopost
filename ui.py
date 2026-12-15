@@ -205,6 +205,8 @@ with tab_try:
                 res = st.session_state.get(key)
                 if isinstance(res, Exception):
                     st.error(str(res))
+                elif res is not None and res.skip:
+                    st.error(f"🚫 ห้ามโพสต์ภาพนี้: {res.skip_reason}")
                 elif res is not None:
                     disclosure = f"\n\n{autopost.AI_DISCLOSURE}" if autopost.AI_DISCLOSURE else ""
                     st.text_area("แคปชัน", res.caption + disclosure, height=150, key=f"ta_{use}_{f['id']}")
@@ -364,8 +366,10 @@ with tab_setup:
     with st.expander(("✅ " if is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID") else "❌ ") + "2. Facebook Page",
                      expanded=not (is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID"))):
         st.markdown(
-            "1. ไปที่ https://developers.facebook.com → **My Apps** → สร้างแอป (แบบ Business) "
-            "แล้วเปิด **App settings → Basic** คัดลอก **App ID** และ **App Secret**\n"
+            "1. ไปที่ https://developers.facebook.com → **My Apps** → สร้างแอป → ตอนเลือก use case ให้เลือก "
+            "**Manage everything on your Page** (ถ้าสร้างแอปไว้แล้ว: **Use cases → Add use case**) "
+            "แล้วกด **Customize** ให้แน่ใจว่ามีสิทธิ์ `pages_manage_posts` และ `pages_read_engagement` "
+            "จากนั้นเปิด **App settings → Basic** คัดลอก **App ID** และ **App Secret**\n"
             "2. เปิด [Graph API Explorer](https://developers.facebook.com/tools/explorer/) เลือกแอปของคุณ "
             "เพิ่มสิทธิ์ `pages_show_list` `pages_manage_posts` `pages_read_engagement` `pages_read_user_content` "
             "แล้วกด **Generate Access Token** → คัดลอก token\n"
