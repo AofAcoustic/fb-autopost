@@ -1,4 +1,6 @@
-"""Claude: ดูรูปแล้วเขียนแคปชัน + ติดแท็ก และวิเคราะห์ว่าคนดูชอบอะไร"""
+"""AI (Claude หรือ Grok): ดูรูปแล้วเขียนแคปชัน + ติดแท็ก และวิเคราะห์ว่าคนดูชอบอะไร
+
+เลือกเจ้าด้วย AI_PROVIDER=claude|grok ใน .env"""
 
 from __future__ import annotations
 
@@ -17,7 +19,24 @@ STYLE_PATH = Path(os.getenv("STYLE_FILE", "style.md"))
 INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
 FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
+XAI_BASE_URL = "https://api.x.ai/v1"
+PROVIDERS = {"claude": "Claude (Anthropic)", "grok": "Grok (xAI)"}
+
 _client: anthropic.Anthropic | None = None
+
+
+def provider() -> str:
+    p = os.getenv("AI_PROVIDER", "claude").strip().lower()
+    return p if p in PROVIDERS else "claude"
+
+
+def grok_model() -> str:
+    return os.getenv("GROK_MODEL", "grok-4").strip()
+
+
+def grok_client():
+    from openai import OpenAI
+    return OpenAI(api_key=os.environ["XAI_API_KEY"], base_url=XAI_BASE_URL)
 
 
 def client() -> anthropic.Anthropic:
@@ -74,13 +93,46 @@ CAPTION_SYSTEM = """คุณเป็นแอดมินเพจ Facebook �
 - เขียนเป็นภาษา{lang}"""
 
 
-def caption_image(image: bytes) -> CaptionResult:
-    media_type, data = image_for_claude(image)
-    system = CAPTION_SYSTEM.format(
+CAPTION_ASK = "เขียนแคปชันและติดแท็กให้ภาพนี้"
+
+
+def caption_system() -> str:
+    return CAPTION_SYSTEM.format(
         style=_read(STYLE_PATH) or "เป็นกันเอง สนุก สั้น",
         insights=_read(INSIGHTS_PATH) or "(ยังไม่มีข้อมูล)",
         lang=os.getenv("POST_LANGUAGE", "ไทย"),
     )
+
+
+def caption_image(image: bytes, use: str | None = None) -> CaptionResult:
+    """use: "claude" หรือ "grok" (ไม่ใส่ = ตาม AI_PROVIDER)"""
+    return (_grok_caption if (use or provider()) == "grok" else _claude_caption)(image)
+
+
+def _grok_caption(image: bytes) -> CaptionResult:
+    media_type, data = image_for_claude(image)
+    response = grok_client().chat.completions.create(
+        model=grok_model(),
+        messages=[
+            {"role": "system", "content": caption_system()},
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}", "detail": "high"}},
+                {"type": "text", "text": CAPTION_ASK},
+            ]},
+        ],
+        response_format={"type": "json_schema", "json_schema": {
+            "name": "caption_result", "schema": CaptionResult.model_json_schema()}},
+    )
+    content = response.choices[0].message.content or ""
+    try:
+        return CaptionResult.model_validate_json(content)
+    except ValueError as e:
+        raise RuntimeError(f"Grok ตอบกลับมาในรูปแบบที่อ่านไม่ได้: {content[:200]}") from e
+
+
+def _claude_caption(image: bytes) -> CaptionResult:
+    media_type, data = image_for_claude(image)
+    system = caption_system()
     response = client().beta.messages.parse(
         model=MODEL,
         max_tokens=4000,
@@ -89,7 +141,7 @@ def caption_image(image: bytes) -> CaptionResult:
             "role": "user",
             "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}},
-                {"type": "text", "text": "เขียนแคปชันและติดแท็กให้ภาพนี้"},
+                {"type": "text", "text": CAPTION_ASK},
             ],
         }],
         output_format=CaptionResult,
@@ -120,7 +172,7 @@ engagement = reactions + 2×comments + 3×shares
 - ไม่ต้องวิเคราะห์ช่วงเวลาโพสต์ (ระบบคำนวณแยกแล้ว)"""
 
 
-def analyze(records: list[dict]) -> str:
+def analyze(records: list[dict], use: str | None = None) -> str:
     rows = [{
         "posted_at": r["publish_at_local"],
         "tags": r.get("tags"),
@@ -131,11 +183,19 @@ def analyze(records: list[dict]) -> str:
         "engagement": r["engagement"],
         "top_comments": [c[:200] for c in r["stats"].get("top_comments", [])],
     } for r in records]
+    payload = json.dumps(rows, ensure_ascii=False)
+    if (use or provider()) == "grok":
+        response = grok_client().chat.completions.create(
+            model=grok_model(),
+            messages=[{"role": "system", "content": ANALYZE_SYSTEM},
+                      {"role": "user", "content": payload}],
+        )
+        return (response.choices[0].message.content or "").strip()
     with client().beta.messages.stream(
         model=MODEL,
         max_tokens=32000,
         system=ANALYZE_SYSTEM,
-        messages=[{"role": "user", "content": json.dumps(rows, ensure_ascii=False)}],
+        messages=[{"role": "user", "content": payload}],
         output_config={"effort": "high"},
         **FALLBACK,
     ) as stream:

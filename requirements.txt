@@ -7,3 +7,4 @@ google-auth-oauthlib>=1.2
 pillow>=10.0
 pydantic>=2
 streamlit>=1.40
+openai>=1.40

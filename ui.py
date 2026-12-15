@@ -81,9 +81,18 @@ def image_bytes(file_id: str) -> bytes:
     return drive.download(file_id)
 
 
+def ai_provider() -> str:
+    p = os.getenv("AI_PROVIDER", "claude").strip().lower()
+    return p if p in ("claude", "grok") else "claude"
+
+
+def ai_name(p: str | None = None) -> str:
+    return {"claude": "Claude", "grok": "Grok"}[p or ai_provider()]
+
+
 def setup_status() -> dict[str, bool]:
     return {
-        "Claude API key (ANTHROPIC_API_KEY)": bool(os.getenv("ANTHROPIC_API_KEY")),
+        f"คีย์ AI ({ai_name()})": bool(os.getenv("XAI_API_KEY" if ai_provider() == "grok" else "ANTHROPIC_API_KEY")),
         "Facebook Page ID (FB_PAGE_ID)": bool(os.getenv("FB_PAGE_ID")),
         "Facebook Page token (FB_PAGE_TOKEN)": bool(os.getenv("FB_PAGE_TOKEN")),
         "โฟลเดอร์ Inbox (DRIVE_INBOX_FOLDER_ID)": bool(os.getenv("DRIVE_INBOX_FOLDER_ID")),
@@ -160,7 +169,11 @@ with tab_home:
 
 # ---------- ทดลองแคปชัน ----------
 with tab_try:
-    st.write("ให้ Claude เขียนแคปชันจากรูปใน Inbox ตาม `style.md` — ไม่โพสต์ ไม่ย้ายไฟล์")
+    st.write("ให้ AI เขียนแคปชันจากรูปใน Inbox ตาม `style.md` — ไม่โพสต์ ไม่ย้ายไฟล์")
+    have = [p for p, k in (("claude", "ANTHROPIC_API_KEY"), ("grok", "XAI_API_KEY")) if os.getenv(k)]
+    use = st.radio("ใช้ AI", have or [ai_provider()], format_func=ai_name, horizontal=True,
+                   index=(have.index(ai_provider()) if ai_provider() in have else 0),
+                   help="ลองเทียบสองเจ้ากับรูปเดียวกันได้ ส่วนที่ใช้โพสต์จริงตั้งในแท็บ ⚙️ ตั้งค่า")
     if not ready:
         st.info("ตั้งค่าให้ครบก่อน (แท็บ ⚙️ ตั้งค่า)")
     else:
@@ -173,12 +186,13 @@ with tab_try:
             with cols[i % 4]:
                 img = image_bytes(f["id"])
                 st.image(img, caption=f["name"], use_container_width=True)
-                key = f"cap_{f['id']}"
-                if st.button("✍️ เขียนแคปชัน", key=f"btn_{f['id']}", use_container_width=True):
+                key = f"cap_{use}_{f['id']}"
+                if st.button(f"✍️ เขียนแคปชัน ({ai_name(use)})", key=f"btn_{use}_{f['id']}",
+                             use_container_width=True):
                     import ai
-                    with st.spinner("Claude กำลังเขียน…"):
+                    with st.spinner(f"{ai_name(use)} กำลังเขียน…"):
                         try:
-                            st.session_state[key] = ai.caption_image(img)
+                            st.session_state[key] = ai.caption_image(img, use=use)
                         except Exception as e:  # noqa: BLE001
                             st.session_state[key] = e
                 res = st.session_state.get(key)
@@ -186,7 +200,7 @@ with tab_try:
                     st.error(str(res))
                 elif res is not None:
                     disclosure = f"\n\n{autopost.AI_DISCLOSURE}" if autopost.AI_DISCLOSURE else ""
-                    st.text_area("แคปชัน", res.caption + disclosure, height=150, key=f"ta_{f['id']}")
+                    st.text_area("แคปชัน", res.caption + disclosure, height=150, key=f"ta_{use}_{f['id']}")
                     st.caption(" · ".join(v for v in res.tags.model_dump().values()))
 
 # ---------- ผลโพสต์ ----------
@@ -284,26 +298,60 @@ with tab_setup:
     if msg := st.session_state.pop("setup_msg", None):
         st.success(msg)
 
-    # 1) Claude
-    with st.expander(("✅ " if is_set("ANTHROPIC_API_KEY") else "❌ ") + "1. Claude API key",
-                     expanded=not is_set("ANTHROPIC_API_KEY")):
-        st.markdown("สร้างที่ https://console.anthropic.com → **API Keys** → Create Key (ต้องเติมเครดิตก่อน)")
-        with st.form("f_claude"):
-            key = st.text_input("ANTHROPIC_API_KEY", type="password",
-                                placeholder="ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if is_set("ANTHROPIC_API_KEY") else "sk-ant-…")
-            c1, c2 = st.columns(2)
-            save, test = c1.form_submit_button("💾 บันทึก", type="primary"), c2.form_submit_button("🧪 ทดสอบ")
-        if save:
-            save_env({"ANTHROPIC_API_KEY": key})
-            st.session_state["setup_msg"] = "บันทึกคีย์ Claude แล้ว"
+    # 1) AI
+    key_name = {"claude": "ANTHROPIC_API_KEY", "grok": "XAI_API_KEY"}
+    ai_ok = is_set(key_name[ai_provider()])
+    with st.expander(("✅ " if ai_ok else "❌ ") + f"1. AI ที่ใช้เขียนแคปชัน — ตอนนี้ใช้ {ai_name()}",
+                     expanded=not ai_ok):
+        pick = st.radio("ใช้ AI เจ้าไหนตอนโพสต์จริง", ["claude", "grok"], format_func=ai_name,
+                        index=["claude", "grok"].index(ai_provider()), horizontal=True)
+        if pick != ai_provider():
+            save_env({"AI_PROVIDER": pick})
+            st.session_state["setup_msg"] = f"เปลี่ยนไปใช้ {ai_name(pick)} แล้ว"
             st.rerun()
-        if test:
-            try:
-                import anthropic
-                anthropic.Anthropic().models.retrieve(os.getenv("CLAUDE_MODEL", "claude-opus-5-5"))
-                st.success("เชื่อมต่อ Claude ได้ ✅")
-            except Exception as e:  # noqa: BLE001
-                st.error(f"เชื่อมต่อไม่ได้: {e}")
+        st.caption("ใส่คีย์ได้ทั้งสองเจ้า แล้วลองเทียบแคปชันในแท็บ ✍️ ทดลองแคปชัน")
+
+        c_claude, c_grok = st.columns(2)
+        with c_claude:
+            st.markdown(("✅ " if is_set("ANTHROPIC_API_KEY") else "") + "**Claude** — สร้างคีย์ที่ "
+                        "https://console.anthropic.com → API Keys")
+            with st.form("f_claude"):
+                key = st.text_input("ANTHROPIC_API_KEY", type="password",
+                                    placeholder="ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if is_set("ANTHROPIC_API_KEY") else "sk-ant-…")
+                c1, c2 = st.columns(2)
+                save, test = c1.form_submit_button("💾 บันทึก", type="primary"), c2.form_submit_button("🧪 ทดสอบ")
+            if save:
+                save_env({"ANTHROPIC_API_KEY": key})
+                st.session_state["setup_msg"] = "บันทึกคีย์ Claude แล้ว"
+                st.rerun()
+            if test:
+                try:
+                    import anthropic
+                    anthropic.Anthropic().models.retrieve(os.getenv("CLAUDE_MODEL", "claude-opus-5-5"))
+                    st.success("เชื่อมต่อ Claude ได้ ✅")
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"เชื่อมต่อไม่ได้: {e}")
+        with c_grok:
+            st.markdown(("✅ " if is_set("XAI_API_KEY") else "") + "**Grok** — สร้างคีย์ที่ "
+                        "https://console.x.ai → API Keys")
+            with st.form("f_grok"):
+                gkey = st.text_input("XAI_API_KEY", type="password",
+                                     placeholder="ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if is_set("XAI_API_KEY") else "xai-…")
+                gmodel = st.text_input("ชื่อรุ่น (ต้องเป็นรุ่นที่ดูรูปได้ ดูชื่อใน console.x.ai → Models)",
+                                       os.getenv("GROK_MODEL", "grok-4"))
+                c1, c2 = st.columns(2)
+                gsave, gtest = c1.form_submit_button("💾 บันทึก", type="primary"), c2.form_submit_button("🧪 ทดสอบ")
+            if gsave:
+                save_env({"XAI_API_KEY": gkey, "GROK_MODEL": gmodel})
+                st.session_state["setup_msg"] = "บันทึกคีย์ Grok แล้ว"
+                st.rerun()
+            if gtest:
+                try:
+                    import ai
+                    m = ai.grok_client().models.retrieve(ai.grok_model())
+                    st.success(f"เชื่อมต่อ Grok ได้ ✅ (รุ่น {m.id})")
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"เชื่อมต่อไม่ได้: {e}")
 
     # 2) Facebook
     with st.expander(("✅ " if is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID") else "❌ ") + "2. Facebook Page",

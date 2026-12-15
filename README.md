@@ -37,6 +37,12 @@
 
 แถบซ้ายมีปุ่มรันคำสั่ง daily, schedule, collect, analyze (ค่าเริ่มต้นเปิดโหมดทดลองไว้)
 
+## เลือก AI: Claude หรือ Grok
+- ตั้ง `AI_PROVIDER=claude` หรือ `AI_PROVIDER=grok` ใน `.env` หรือเลือกในแท็บ ⚙️ ตั้งค่า ของ UI
+- Grok ใช้คีย์จาก https://console.x.ai (`XAI_API_KEY`) และต้องใส่ชื่อรุ่นที่ดูรูปได้ใน `GROK_MODEL`
+- แท็บ ✍️ ทดลองแคปชัน ลองเทียบสองเจ้ากับรูปเดียวกันได้
+- บน GitHub Actions: ใส่ Secret `XAI_API_KEY` แล้วตั้ง Variable `AI_PROVIDER` เป็น `grok` (ถ้าชื่อรุ่นไม่ใช่ `grok-4` ให้ตั้ง Variable `GROK_MODEL` ด้วย)
+
 ## ติดตั้ง
 ```bash
 pip install -r requirements.txt

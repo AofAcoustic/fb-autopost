@@ -11,7 +11,10 @@ jobs:
   post:
     runs-on: ubuntu-latest
     env:
+      AI_PROVIDER: ${{ vars.AI_PROVIDER || 'claude' }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+      GROK_MODEL: ${{ vars.GROK_MODEL || 'grok-4' }}
       FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
       FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
       DRIVE_INBOX_FOLDER_ID: ${{ secrets.DRIVE_INBOX_FOLDER_ID }}
