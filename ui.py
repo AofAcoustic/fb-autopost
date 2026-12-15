@@ -337,7 +337,7 @@ with tab_setup:
                     anthropic.Anthropic().models.retrieve(os.getenv("CLAUDE_MODEL", "claude-opus-5-5"))
                     st.success("เชื่อมต่อ Claude ได้ ✅")
                 except Exception as e:  # noqa: BLE001
-                    st.error(f"เชื่อมต่อไม่ได้: {e}")
+                    st.error(f"เชื่อมต่อไม่ได้: {__import__('ai').api_error(e)}")
         with c_grok:
             st.markdown(("✅ " if is_set("XAI_API_KEY") else "") + "**Grok** — สร้างคีย์ที่ "
                         "https://console.x.ai → API Keys")
@@ -358,7 +358,7 @@ with tab_setup:
                     m = ai.grok_client().models.retrieve(ai.grok_model())
                     st.success(f"เชื่อมต่อ Grok ได้ ✅ (รุ่น {m.id})")
                 except Exception as e:  # noqa: BLE001
-                    st.error(f"เชื่อมต่อไม่ได้: {e}")
+                    st.error(f"เชื่อมต่อไม่ได้: {__import__('ai').api_error(e)}")
 
     # 2) Facebook
     with st.expander(("✅ " if is_set("FB_PAGE_TOKEN") and is_set("FB_PAGE_ID") else "❌ ") + "2. Facebook Page",
@@ -397,7 +397,7 @@ with tab_setup:
             try:
                 st.success(f"เชื่อมต่อเพจ **{facebook.page_name(os.environ['FB_PAGE_ID'], os.environ['FB_PAGE_TOKEN'])}** ได้ ✅")
             except Exception as e:  # noqa: BLE001
-                st.error(f"เชื่อมต่อไม่ได้: {e}")
+                st.error(f"เชื่อมต่อไม่ได้: {__import__('ai').api_error(e)}")
 
     # 3) ที่เก็บรูป
     src = images.source()
@@ -480,7 +480,7 @@ with tab_setup:
                     import drive
                     st.success(f"เชื่อมต่อ Drive ได้ ✅ — มีรูปใน Inbox {len(drive.list_inbox_images(100))} รูป")
                 except Exception as e:  # noqa: BLE001
-                    st.error(f"เชื่อมต่อไม่ได้: {e}")
+                    st.error(f"เชื่อมต่อไม่ได้: {__import__('ai').api_error(e)}")
 
     # 4) ตัวเลือกอื่น
     with st.expander("4. ตัวเลือกอื่น"):
