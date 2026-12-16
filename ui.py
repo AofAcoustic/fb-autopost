@@ -83,6 +83,27 @@ def image_bytes(file_id: str) -> bytes:
     return images.read(file_id)
 
 
+ENV_PATH = ROOT / ".env"
+
+
+ALLOW_EMPTY = {"AI_DISCLOSURE", "WATERMARK_TEXT", "WATERMARK_LOGO"}
+
+
+def save_env(values: dict[str, str]) -> None:
+    """เขียนค่าลง .env (ค่าว่าง = คงค่าเดิม ยกเว้นคีย์ใน ALLOW_EMPTY) แล้วโหลดใหม่"""
+    from dotenv import set_key
+
+    ENV_PATH.touch(exist_ok=True)
+    for k, v in values.items():
+        v = v.strip()
+        if v or k in ALLOW_EMPTY:
+            set_key(str(ENV_PATH), k, v, quote_mode="never")
+            os.environ[k] = v
+    import importlib
+    importlib.reload(autopost)
+    st.cache_data.clear()
+
+
 def open_folder(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if sys.platform.startswith("win"):
@@ -393,27 +414,6 @@ with tab_insights:
                 "แล้วกด 🧠 วิเคราะห์ความชอบ")
 
 # ---------- ตั้งค่า ----------
-ENV_PATH = ROOT / ".env"
-
-
-ALLOW_EMPTY = {"AI_DISCLOSURE", "WATERMARK_TEXT", "WATERMARK_LOGO"}
-
-
-def save_env(values: dict[str, str]) -> None:
-    """เขียนค่าลง .env (ค่าว่าง = คงค่าเดิม ยกเว้นคีย์ใน ALLOW_EMPTY) แล้วโหลดใหม่"""
-    from dotenv import set_key
-
-    ENV_PATH.touch(exist_ok=True)
-    for k, v in values.items():
-        v = v.strip()
-        if v or k in ALLOW_EMPTY:
-            set_key(str(ENV_PATH), k, v, quote_mode="never")
-            os.environ[k] = v
-    import importlib
-    importlib.reload(autopost)
-    st.cache_data.clear()
-
-
 def folder_id(text: str) -> str:
     """รับได้ทั้ง ID และลิงก์โฟลเดอร์ Google Drive"""
     text = text.strip()
