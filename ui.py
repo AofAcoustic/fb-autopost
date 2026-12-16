@@ -150,11 +150,112 @@ with st.sidebar:
     st.caption("ถ้าใช้ GitHub Actions ด้วย: หลังรันจริงจากหน้านี้ ให้ commit และ push `data/posts.json` "
                "ไม่อย่างนั้นรอบถัดไปบน GitHub จะไม่รู้ว่ามีโพสต์ไหนตั้งไว้แล้ว")
 
-tab_home, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
-    ["🏠 ภาพรวม", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
+tab_home, tab_wm, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
+    ["🏠 ภาพรวม", "💧 ลายน้ำ", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
 
 df = posts_df()
 now = autopost.now()
+
+# ---------- ลายน้ำ ----------
+with tab_wm:
+    import watermark
+
+    if msg := st.session_state.pop("wm_msg", None):
+        st.success(msg)
+    wm = watermark.settings()
+    left, right = st.columns([3, 2])
+    with left:
+        st.markdown("**ตั้งค่าลายน้ำ**")
+        logo_path = ROOT / "watermark_logo.png"
+        with st.form("f_wm"):
+            wtext = st.text_input("ข้อความลายน้ำ (เว้นว่าง = ไม่ใส่)", wm["text"], placeholder="@yourpage")
+            up = st.file_uploader("หรืออัปโหลดโลโก้ .png พื้นใส (ถ้ามีโลโก้ จะใช้แทนข้อความ)", type=["png"])
+            c1, c2 = st.columns(2)
+            wpos = c1.selectbox("ตำแหน่ง", watermark.POSITIONS, index=watermark.POSITIONS.index(wm["position"]),
+                                format_func=lambda p: {"bottom-right": "ขวาล่าง", "bottom-left": "ซ้ายล่าง",
+                                                       "bottom-center": "กลางล่าง", "top-right": "ขวาบน",
+                                                       "top-left": "ซ้ายบน", "center": "กลางภาพ"}[p])
+            wop = c2.slider("ความทึบ (%)", 10, 100, int(wm["opacity"] * 100))
+            wsize = st.slider("ขนาด (% ของความกว้างภาพ)", 2, 40, int(round(wm["size"] * 100)),
+                              help="ข้อความประมาณ 3-5, โลโก้ประมาณ 10-20")
+            b1, b2 = st.columns(2)
+            wsave = b1.form_submit_button("💾 บันทึก", type="primary")
+            woff = b2.form_submit_button("🚫 ปิดลายน้ำ")
+        if wsave:
+            vals = {"WATERMARK_TEXT": wtext, "WATERMARK_POSITION": wpos,
+                    "WATERMARK_OPACITY": str(wop), "WATERMARK_SIZE": str(wsize)}
+            if up is not None:
+                logo_path.write_bytes(up.getvalue())
+                vals["WATERMARK_LOGO"] = logo_path.name
+            save_env(vals)
+            st.session_state["wm_msg"] = "บันทึกลายน้ำแล้ว"
+            st.rerun()
+        if woff:
+            logo_path.unlink(missing_ok=True)
+            save_env({"WATERMARK_TEXT": "", "WATERMARK_LOGO": ""})
+            st.session_state["wm_msg"] = "ปิดลายน้ำแล้ว"
+            st.rerun()
+        if wm["logo"]:
+            st.caption(f"ใช้โลโก้: {Path(wm['logo']).name}")
+
+    local = images.source() == "local"
+    files = images.inbox_files() if local else []
+    marked = [f for f in files if watermark.is_marked(f.read_bytes())]
+    todo = [f for f in files if f not in marked]
+    with right:
+        st.markdown("**ตัวอย่าง**")
+        if not watermark.enabled(wm):
+            st.info("ยังไม่ได้ตั้งลายน้ำ — ใส่ข้อความหรือโลโก้แล้วกดบันทึก")
+        elif todo:
+            try:
+                st.image(watermark.apply(todo[0].read_bytes(), wm), caption=todo[0].name, use_container_width=True)
+            except Exception as e:  # noqa: BLE001
+                st.warning(f"ทำตัวอย่างไม่ได้: {e}")
+        elif marked:
+            st.image(str(marked[0]), caption=f"{marked[0].name} (ใส่ลายน้ำแล้ว)", use_container_width=True)
+        else:
+            st.caption("ใส่รูปใน Inbox สักรูปเพื่อดูตัวอย่าง")
+
+    st.divider()
+    if not local:
+        st.info("ใส่ลายน้ำลงไฟล์ได้เฉพาะตอนใช้โฟลเดอร์ในเครื่อง — ตอนใช้ Google Drive ระบบจะใส่ลายน้ำให้ตอนโพสต์แทน")
+    else:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("ภาพใน Inbox", len(files))
+        m2.metric("ใส่ลายน้ำแล้ว", len(marked))
+        m3.metric("ยังไม่ใส่", len(todo))
+        st.caption(f"ต้นฉบับจะถูกย้ายไปเก็บที่ `{images.originals_dir()}` ไม่ถูกลบ "
+                   "ภาพที่ใส่ลายน้ำแล้วจะไม่ถูกใส่ซ้ำตอนโพสต์")
+        c1, c2, c3 = st.columns(3)
+        if c1.button(f"💧 ใส่ลายน้ำ {len(todo)} ภาพ", type="primary", use_container_width=True,
+                     disabled=not (todo and watermark.enabled(wm))):
+            bar_ = st.progress(0.0)
+            done, errors = 0, []
+            for i, f in enumerate(todo, 1):
+                try:
+                    if images.bake_watermark(f, wm):
+                        done += 1
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"{f.name}: {e}")
+                bar_.progress(i / len(todo))
+            st.session_state["wm_msg"] = f"ใส่ลายน้ำแล้ว {done} ภาพ — ต้นฉบับอยู่ในโฟลเดอร์ originals"
+            if errors:
+                st.session_state["wm_msg"] += " | ทำไม่ได้: " + "; ".join(errors[:5])
+            st.cache_data.clear()
+            st.rerun()
+        if c2.button("↩️ เอาต้นฉบับกลับ", use_container_width=True, disabled=not marked,
+                     help="ลบภาพที่ใส่ลายน้ำใน Inbox แล้วย้ายต้นฉบับกลับมาแทน ใช้ตอนอยากเปลี่ยนลายน้ำ"):
+            n, kept = images.restore_originals()
+            st.session_state["wm_msg"] = f"เอาต้นฉบับกลับ Inbox แล้ว {n} ภาพ" + (
+                f" (อีก {kept} ภาพโพสต์ไปแล้ว ต้นฉบับยังเก็บไว้ใน originals)" if kept else "")
+            st.rerun()
+        if c3.button("📂 เปิดโฟลเดอร์ต้นฉบับ", use_container_width=True):
+            open_folder(images.originals_dir())
+        if marked:
+            st.markdown("**ภาพที่ใส่ลายน้ำแล้ว**")
+            cols = st.columns(6)
+            for i, f in enumerate(marked[:12]):
+                cols[i % 6].image(str(f), caption=f.name, use_container_width=True)
 
 # ---------- ภาพรวม ----------
 with tab_home:
@@ -526,53 +627,5 @@ with tab_setup:
                           "POST_LANGUAGE": lang})
                 st.session_state["setup_msg"] = "บันทึกตัวเลือกแล้ว"
                 st.rerun()
-
-    # 5) ลายน้ำ
-    import watermark
-    wm = watermark.settings()
-    with st.expander("5. ลายน้ำ" + (" ✅" if watermark.enabled(wm) else " (ปิดอยู่)")):
-        st.caption("ใส่ข้อความหรือโลโก้ลงภาพตอนโพสต์ — ภาพต้นฉบับในโฟลเดอร์ไม่ถูกแก้")
-        logo_path = ROOT / "watermark_logo.png"
-        with st.form("f_wm"):
-            wtext = st.text_input("ข้อความลายน้ำ (เว้นว่าง = ไม่ใส่)", wm["text"], placeholder="@yourpage")
-            up = st.file_uploader("หรืออัปโหลดโลโก้ .png พื้นใส (ถ้ามีโลโก้ จะใช้แทนข้อความ)", type=["png"])
-            c1, c2 = st.columns(2)
-            wpos = c1.selectbox("ตำแหน่ง", watermark.POSITIONS, index=watermark.POSITIONS.index(wm["position"]),
-                                format_func=lambda p: {"bottom-right": "ขวาล่าง", "bottom-left": "ซ้ายล่าง",
-                                                       "bottom-center": "กลางล่าง", "top-right": "ขวาบน",
-                                                       "top-left": "ซ้ายบน", "center": "กลางภาพ"}[p])
-            wop = c2.slider("ความทึบ (%)", 10, 100, int(wm["opacity"] * 100))
-            wsize = st.slider("ขนาด (% ของความกว้างภาพ)", 2, 40, int(round(wm["size"] * 100)),
-                              help="ข้อความประมาณ 3-5, โลโก้ประมาณ 10-20")
-            b1, b2 = st.columns(2)
-            wsave = b1.form_submit_button("💾 บันทึก", type="primary")
-            woff = b2.form_submit_button("🚫 ปิดลายน้ำ")
-        if wsave:
-            vals = {"WATERMARK_TEXT": wtext, "WATERMARK_POSITION": wpos,
-                    "WATERMARK_OPACITY": str(wop), "WATERMARK_SIZE": str(wsize)}
-            if up is not None:
-                logo_path.write_bytes(up.getvalue())
-                vals["WATERMARK_LOGO"] = logo_path.name
-            save_env(vals)
-            st.session_state["setup_msg"] = "บันทึกลายน้ำแล้ว"
-            st.rerun()
-        if woff:
-            logo_path.unlink(missing_ok=True)
-            save_env({"WATERMARK_TEXT": "", "WATERMARK_LOGO": ""})
-            st.session_state["setup_msg"] = "ปิดลายน้ำแล้ว"
-            st.rerun()
-        if wm["logo"]:
-            st.caption(f"ใช้โลโก้: {Path(wm['logo']).name}")
-        if watermark.enabled(wm):
-            import images as _images
-            sample = _images.list_inbox(1) if _images.ready() else []
-            if sample:
-                try:
-                    st.image(watermark.apply(_images.read(sample[0]["id"]), wm),
-                             caption=f"ตัวอย่างกับ {sample[0]['name']}", width=360)
-                except Exception as e:  # noqa: BLE001
-                    st.warning(f"ทำตัวอย่างไม่ได้: {e}")
-            else:
-                st.caption("ใส่รูปใน Inbox สักรูปเพื่อดูตัวอย่าง")
 
     st.caption("ถ้าจะให้ GitHub Actions รันเองทุกวันด้วย ต้องใส่ค่าเดียวกันใน GitHub → Settings → Secrets (ดู README.md)")

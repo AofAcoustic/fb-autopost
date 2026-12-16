@@ -30,6 +30,11 @@ def rejected_dir() -> Path:
     return _dir("LOCAL_REJECTED_DIR", "images/rejected")
 
 
+def originals_dir() -> Path:
+    """ต้นฉบับ (ก่อนใส่ลายน้ำ) ถูกย้ายมาเก็บที่นี่"""
+    return _dir("LOCAL_ORIGINALS_DIR", "images/originals")
+
+
 def _dir(env: str, default: str) -> Path:
     p = Path(os.path.expanduser(os.getenv(env, "").strip() or default))
     return p if p.is_absolute() else ROOT / p
@@ -82,6 +87,61 @@ def _move(src: Path, dest_dir: Path) -> Path:
         n += 1
     shutil.move(str(src), str(dest))
     return dest
+
+
+def _free_name(d: Path, stem: str, suffix: str) -> Path:
+    dest, n = d / f"{stem}{suffix}", 1
+    while dest.exists():
+        dest = d / f"{stem}_{n}{suffix}"
+        n += 1
+    return dest
+
+
+def inbox_files() -> list[Path]:
+    d = inbox_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return sorted((f for f in d.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT),
+                  key=lambda f: f.stat().st_mtime)
+
+
+def bake_watermark(src: Path, cfg: dict | None = None) -> Path | None:
+    """ใส่ลายน้ำลงไฟล์ใน Inbox: ต้นฉบับย้ายไป originals แล้วเขียนภาพมีลายน้ำ (.jpg) ไว้แทน
+    คืน path ภาพใหม่ หรือ None ถ้าภาพนี้มีลายน้ำแล้ว"""
+    import watermark
+
+    data = src.read_bytes()
+    if watermark.is_marked(data):
+        return None
+    od = originals_dir()
+    od.mkdir(parents=True, exist_ok=True)
+    original = _free_name(od, src.stem, src.suffix)
+    tmp = src.with_name(f".{src.stem}.wm.tmp")
+    tmp.write_bytes(watermark.apply(data, cfg, source_name=original.name))  # เสร็จก่อนค่อยย้ายต้นฉบับ
+    mtime = src.stat().st_mtime
+    shutil.move(str(src), str(original))
+    dest = _free_name(src.parent, src.stem, ".jpg")
+    tmp.replace(dest)
+    os.utime(dest, (mtime, mtime))  # คงลำดับคิวเดิม
+    return dest
+
+
+def restore_originals() -> tuple[int, int]:
+    """เอาต้นฉบับกลับเข้า Inbox แทนภาพที่ใส่ลายน้ำ (ใช้ตอนอยากเปลี่ยนลายน้ำ)
+    คืน (จำนวนที่คืน, ต้นฉบับที่ภาพลายน้ำไม่อยู่ใน Inbox แล้ว เช่นโพสต์ไปแล้ว จึงเก็บไว้ที่เดิม)"""
+    import watermark
+
+    od = originals_dir()
+    restored = 0
+    for f in inbox_files():
+        name = watermark.original_name(f.read_bytes())
+        if name and (od / name).is_file():
+            mtime = f.stat().st_mtime
+            f.unlink()
+            back = _move(od / name, inbox_dir())
+            os.utime(back, (mtime, mtime))
+            restored += 1
+    kept = sum(1 for o in od.iterdir() if o.is_file() and o.suffix.lower() in IMAGE_EXT) if od.exists() else 0
+    return restored, kept
 
 
 def ready() -> bool:

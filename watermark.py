@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ROOT = Path(__file__).parent
+MARK = b"fb-autopost:watermarked"  # เก็บใน comment ของ JPEG กันใส่ลายน้ำซ้ำ
 POSITIONS = ["bottom-right", "bottom-left", "bottom-center", "top-right", "top-left", "center"]
 FONT_CANDIDATES = [
     "arialbd.ttf", "Arial Bold.ttf", "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf",
@@ -83,10 +84,29 @@ def _logo_mark(path: str, width: int, size: float, opacity: float) -> Image.Imag
     return logo
 
 
-def apply(image: bytes, cfg: dict | None = None) -> bytes:
-    """คืนภาพ JPEG ที่ใส่ลายน้ำแล้ว (ถ้าไม่ได้ตั้งลายน้ำ คืนภาพเดิม)"""
+def is_marked(image: bytes) -> bool:
+    """ภาพนี้ใส่ลายน้ำจากโปรแกรมนี้ไปแล้วหรือยัง"""
+    try:
+        return MARK in (Image.open(io.BytesIO(image)).info.get("comment") or b"")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def original_name(image: bytes) -> str | None:
+    """ชื่อไฟล์ต้นฉบับที่บันทึกไว้ในภาพที่ใส่ลายน้ำแล้ว"""
+    try:
+        comment = Image.open(io.BytesIO(image)).info.get("comment") or b""
+    except Exception:  # noqa: BLE001
+        return None
+    if not comment.startswith(MARK + b"|"):
+        return None
+    return comment[len(MARK) + 1:].decode("utf-8", "replace") or None
+
+
+def apply(image: bytes, cfg: dict | None = None, source_name: str | None = None) -> bytes:
+    """คืนภาพ JPEG ที่ใส่ลายน้ำแล้ว (ถ้าไม่ได้ตั้งลายน้ำ หรือภาพมีลายน้ำแล้ว คืนภาพเดิม)"""
     cfg = cfg or settings()
-    if not enabled(cfg):
+    if not enabled(cfg) or is_marked(image):
         return image
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(image))).convert("RGBA")
     W, H = img.size
@@ -100,5 +120,6 @@ def apply(image: bytes, cfg: dict | None = None) -> bytes:
     y = pad if pos.startswith("top") else (H - mark.height) // 2 if pos == "center" else H - mark.height - pad
     img.alpha_composite(mark, (max(0, x), max(0, y)))
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=95)
+    img.convert("RGB").save(buf, format="JPEG", quality=95,
+                                 comment=MARK + (b"|" + source_name.encode() if source_name else b""))
     return buf.getvalue()
