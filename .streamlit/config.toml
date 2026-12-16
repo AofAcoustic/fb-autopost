@@ -3,3 +3,22 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#E0457B"
+backgroundColor = "#FFFBFC"
+secondaryBackgroundColor = "#FCEFF4"
+textColor = "#2B2230"
+linkColor = "#C2366A"
+borderColor = "#F1DCE4"
+showWidgetBorder = true
+baseRadius = "0.8rem"
+buttonRadius = "full"
+font = "Prompt:https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap, sans-serif"
+headingFontWeights = [700, 600, 600]
+chartCategoricalColors = ["#E0457B"]
+
+[theme.sidebar]
+backgroundColor = "#FCEFF4"
+secondaryBackgroundColor = "#FFFFFF"

@@ -97,11 +97,47 @@ def _free_name(d: Path, stem: str, suffix: str) -> Path:
     return dest
 
 
+def folder_files(d: Path) -> list[Path]:
+    """ภาพในโฟลเดอร์ เรียงตามลำดับคิว (เวลาแก้ไขไฟล์ เก่าสุดก่อน)"""
+    d.mkdir(parents=True, exist_ok=True)
+    return sorted((f for f in d.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT
+                   and not f.name.startswith(".")), key=lambda f: f.stat().st_mtime)
+
+
 def inbox_files() -> list[Path]:
+    return folder_files(inbox_dir())
+
+
+def save_upload(name: str, data: bytes) -> Path:
+    """บันทึกไฟล์ที่อัปโหลดเข้า Inbox (ต่อท้ายคิว) ชื่อซ้ำจะเติมเลข"""
+    p = Path(Path(name).name)  # ทิ้ง path ที่ติดมากับชื่อไฟล์
+    if p.suffix.lower() not in IMAGE_EXT:
+        raise ValueError(f"{p.name}: รองรับเฉพาะ {', '.join(sorted(IMAGE_EXT))}")
     d = inbox_dir()
     d.mkdir(parents=True, exist_ok=True)
-    return sorted((f for f in d.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXT),
-                  key=lambda f: f.stat().st_mtime)
+    dest = _free_name(d, p.stem or "image", p.suffix.lower())
+    dest.write_bytes(data)
+    return dest
+
+
+def move_to_front(path: Path) -> None:
+    """ให้ภาพนี้ถูกโพสต์ก่อนภาพอื่นใน Inbox"""
+    files = inbox_files()
+    first = files[0].stat().st_mtime if files else path.stat().st_mtime
+    t = min(first, path.stat().st_mtime) - 1
+    os.utime(path, (t, t))
+
+
+def remove_from_inbox(path: Path) -> Path:
+    """เอาภาพออกจากคิว (ย้ายไป rejected ไม่ลบทิ้ง)"""
+    return _move(path, rejected_dir())
+
+
+def back_to_inbox(path: Path) -> Path:
+    """ย้ายภาพกลับเข้าคิว (ต่อท้าย)"""
+    dest = _move(path, inbox_dir())
+    os.utime(dest, None)
+    return dest
 
 
 def bake_watermark(src: Path, cfg: dict | None = None) -> Path | None:

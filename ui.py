@@ -18,11 +18,31 @@ import images
 import timing
 
 ROOT = Path(__file__).parent
-BAR = "#257de0"  # สีเดียวทั้งหน้า: กราฟทุกอันมีชุดข้อมูลเดียว
+BAR = "#E0457B"  # สีเดียวทั้งหน้า (ตรงกับธีม): กราฟทุกอันมีชุดข้อมูลเดียว
 TIME_COL = {"เวลาโพสต์": st.column_config.DatetimeColumn("เวลาโพสต์", format="ddd D MMM HH:mm")}
 
 st.set_page_config(page_title="fb-autopost", page_icon="📸", layout="wide")
-st.title("📸 fb-autopost")
+st.markdown("""
+<style>
+.block-container {padding-top: 2.2rem; max-width: 1280px;}
+.hero {display:flex; align-items:center; gap:16px; padding:18px 22px; margin-bottom:6px; border-radius:18px;
+       background: linear-gradient(120deg, #FFE3EC 0%, #FFF4E8 55%, #EAF2FF 100%); border:1px solid #F6D6E1;}
+.hero .logo {font-size:2.3rem; line-height:1;}
+.hero h1 {font-size:1.7rem; margin:0; padding:0; color:#2B2230;}
+.hero p {margin:2px 0 0; color:#7A6470; font-size:.95rem;}
+[data-testid="stMetric"] {background:#FFFFFF; border:1px solid #F1DCE4; border-radius:16px; padding:14px 18px;
+                          box-shadow:0 1px 3px rgba(224,69,123,.06);}
+[data-testid="stMetricLabel"] p {color:#7A6470;}
+[data-testid="stImage"] img {border-radius:12px;}
+[data-testid="stVerticalBlockBorderWrapper"] {background:#FFFFFF; box-shadow:0 1px 3px rgba(43,34,48,.05);}
+.stTabs [data-baseweb="tab-list"] {gap:4px; border-bottom:1px solid #F1DCE4;}
+.stTabs [data-baseweb="tab"] {padding:10px 14px; border-radius:12px 12px 0 0;}
+.stTabs [aria-selected="true"] {background:#FCEFF4;}
+[data-testid="stSidebar"] h2 {font-size:1.15rem;}
+</style>
+<div class="hero"><div class="logo">📸</div><div><h1>fb-autopost</h1>
+<p>อัปโหลดภาพ · ใส่ลายน้ำ · ให้ AI เขียนแคปชัน · ตั้งเวลาโพสต์ช่วงที่คนดูเยอะที่สุด</p></div></div>
+""", unsafe_allow_html=True)
 
 
 # ---------- helpers ----------
@@ -132,25 +152,28 @@ def setup_status() -> dict[str, bool]:
 
 # ---------- sidebar ----------
 with st.sidebar:
-    st.header("สั่งงาน")
+    st.header("🎛️ สั่งงาน")
     ready = all(setup_status().values())
     if not ready:
         st.warning("ตั้งค่ายังไม่ครบ — ดูแท็บ ⚙️ ตั้งค่า")
-    if st.button("🔄 ดึงข้อมูลล่าสุดจาก GitHub", use_container_width=True,
+    if st.button("อัปเดตโปรแกรม / ดึงข้อมูลล่าสุด", icon=":material/sync:", use_container_width=True,
                  help="ถ้าให้ GitHub Actions รันอยู่ กดก่อนทุกครั้ง จะได้ไม่ตั้งโพสต์ซ้ำเวลาเดิม"):
         with st.status("git pull", expanded=True):
             p = subprocess.run(["git", "pull", "--ff-only"], cwd=ROOT, capture_output=True, text=True)
             st.code((p.stdout + p.stderr).strip(), language=None)
         st.cache_data.clear()
     st.divider()
-    dry = st.toggle("ทดลองเท่านั้น (ไม่โพสต์ ไม่ย้ายไฟล์)", value=True)
-    if st.button("▶️ รันประจำวัน (daily)", type="primary", use_container_width=True, disabled=not ready):
+    dry = st.toggle("ทดลองเท่านั้น (ไม่โพสต์ ไม่ย้ายไฟล์)", value=True,
+                    help="ปิดสวิตช์นี้เมื่อพร้อมโพสต์จริง")
+    st.caption(":orange-badge[โหมดทดลอง]" if dry else ":green-badge[โพสต์จริง]")
+    if st.button("รันประจำวัน", icon=":material/play_arrow:", type="primary", use_container_width=True,
+                 help="ดึงยอด + ตั้งเวลาโพสต์ + วิเคราะห์ (ถ้าถึงรอบ)", disabled=not ready):
         run("daily", *(["--dry-run"] if dry else []))
-    if st.button("🗓️ ตั้งเวลาโพสต์ (schedule)", use_container_width=True, disabled=not ready):
+    if st.button("ตั้งเวลาโพสต์", icon=":material/event_upcoming:", use_container_width=True, disabled=not ready):
         run("schedule", *(["--dry-run"] if dry else []))
-    if st.button("📊 ดึงยอดล่าสุด (collect)", use_container_width=True, disabled=not ready):
+    if st.button("ดึงยอดไลก์/คอมเมนต์", icon=":material/monitoring:", use_container_width=True, disabled=not ready):
         run("collect")
-    if st.button("🧠 วิเคราะห์ความชอบ (analyze)", use_container_width=True, disabled=not ready):
+    if st.button("วิเคราะห์ความชอบ", icon=":material/psychology:", use_container_width=True, disabled=not ready):
         run("analyze")
     st.divider()
     n_active = len(autopost.active(autopost.load_log()))
@@ -158,7 +181,7 @@ with st.sidebar:
         st.caption("ใช้เมื่อแก้ภาพแล้วอยากลงใหม่ หรือเปลี่ยนไปใช้เพจอื่น — ระบบจะลืมว่าภาพไหนเคยโพสต์และช่วงเวลาไหนถูกจองไว้ "
                    "ของเพจนี้ ภาพที่ย้ายกลับ Inbox จะตั้งโพสต์ใหม่ได้ ยอดไลก์/คอมเมนต์เดิมยังเก็บไว้ใช้เรียนรู้")
         sure = st.checkbox("เข้าใจแล้ว ล้างเลย", key=f"clear_sure_{n_active}")
-        if st.button("🧹 ล้างประวัติ", use_container_width=True, disabled=not (sure and n_active)):
+        if st.button("ล้างประวัติ", icon=":material/delete_sweep:", use_container_width=True, disabled=not (sure and n_active)):
             n, upcoming = autopost.clear_history()
             st.session_state["clear_msg"] = (n, upcoming)
             st.cache_data.clear()
@@ -171,112 +194,240 @@ with st.sidebar:
     st.caption("ถ้าใช้ GitHub Actions ด้วย: หลังรันจริงจากหน้านี้ ให้ commit และ push `data/posts.json` "
                "ไม่อย่างนั้นรอบถัดไปบน GitHub จะไม่รู้ว่ามีโพสต์ไหนตั้งไว้แล้ว")
 
-tab_home, tab_wm, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
-    ["🏠 ภาพรวม", "💧 ลายน้ำ", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
+tab_home, tab_img, tab_try, tab_stats, tab_style, tab_insights, tab_setup = st.tabs(
+    ["🏠 ภาพรวม", "🖼️ จัดการภาพ", "✍️ ทดลองแคปชัน", "📈 ผลโพสต์", "🎨 สไตล์", "🧠 สิ่งที่คนดูชอบ", "⚙️ ตั้งค่า"])
 
 df = posts_df()
 now = autopost.now()
 
-# ---------- ลายน้ำ ----------
-with tab_wm:
+# ---------- จัดการภาพ ----------
+@st.cache_data(show_spinner=False, max_entries=500)
+def thumb(path: str, mtime: float, size: int = 420) -> bytes:
+    """ภาพย่อ (แคชตามเวลาแก้ไฟล์) จะได้ไม่ต้องส่งไฟล์เต็มไปที่เบราว์เซอร์"""
+    import io
+
+    from PIL import Image, ImageOps
+
+    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    img.thumbnail((size, size * 2))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=82)
+    return buf.getvalue()
+
+
+def show_thumb(f: Path) -> None:
+    try:
+        st.image(thumb(str(f), f.stat().st_mtime), use_container_width=True)
+    except Exception:  # noqa: BLE001
+        st.caption("เปิดภาพไม่ได้")
+
+
+def gallery(files: list[Path], key: str, actions, per_row: int = 5, page: int = 20,
+            label=lambda i, f: f.name) -> None:
+    """แสดงภาพเป็นการ์ด actions(i, f, cols) วาดปุ่มของแต่ละการ์ด"""
+    if not files:
+        st.caption("ยังไม่มีภาพ")
+        return
+    limit = st.session_state.get(f"limit_{key}", page)
+    for start in range(0, min(len(files), limit), per_row):
+        cols = st.columns(per_row)
+        for j, f in enumerate(files[start:start + per_row]):
+            i = start + j
+            with cols[j].container(border=True):
+                show_thumb(f)
+                st.markdown(label(i, f))
+                actions(i, f)
+    if len(files) > limit:
+        if st.button(f"แสดงเพิ่ม ({len(files) - limit} ภาพ)", key=f"more_{key}", icon=":material/expand_more:"):
+            st.session_state[f"limit_{key}"] = limit + page
+            st.rerun()
+
+
+def flash(msg: str, kind: str = "success") -> None:
+    st.session_state["img_msg"] = (kind, msg)
+    st.cache_data.clear()
+    st.rerun()
+
+
+with tab_img:
     import watermark
 
-    if msg := st.session_state.pop("wm_msg", None):
-        st.success(msg)
+    if m := st.session_state.pop("img_msg", None):
+        getattr(st, m[0])(m[1])
     wm = watermark.settings()
-    left, right = st.columns([3, 2])
-    with left:
-        st.markdown("**ตั้งค่าลายน้ำ**")
-        logo_path = ROOT / "watermark_logo.png"
-        with st.form("f_wm"):
-            wtext = st.text_input("ข้อความลายน้ำ (เว้นว่าง = ไม่ใส่)", wm["text"], placeholder="@yourpage")
-            up = st.file_uploader("หรืออัปโหลดโลโก้ .png พื้นใส (ถ้ามีโลโก้ จะใช้แทนข้อความ)", type=["png"])
-            c1, c2 = st.columns(2)
-            wpos = c1.selectbox("ตำแหน่ง", watermark.POSITIONS, index=watermark.POSITIONS.index(wm["position"]),
-                                format_func=lambda p: {"bottom-right": "ขวาล่าง", "bottom-left": "ซ้ายล่าง",
-                                                       "bottom-center": "กลางล่าง", "top-right": "ขวาบน",
-                                                       "top-left": "ซ้ายบน", "center": "กลางภาพ"}[p])
-            wop = c2.slider("ความทึบ (%)", 10, 100, int(wm["opacity"] * 100))
-            wsize = st.slider("ขนาด (% ของความกว้างภาพ)", 2, 40, int(round(wm["size"] * 100)),
-                              help="ข้อความประมาณ 3-5, โลโก้ประมาณ 10-20")
-            b1, b2 = st.columns(2)
-            wsave = b1.form_submit_button("💾 บันทึก", type="primary")
-            woff = b2.form_submit_button("🚫 ปิดลายน้ำ")
-        if wsave:
-            vals = {"WATERMARK_TEXT": wtext, "WATERMARK_POSITION": wpos,
-                    "WATERMARK_OPACITY": str(wop), "WATERMARK_SIZE": str(wsize)}
-            if up is not None:
-                logo_path.write_bytes(up.getvalue())
-                vals["WATERMARK_LOGO"] = logo_path.name
-            save_env(vals)
-            st.session_state["wm_msg"] = "บันทึกลายน้ำแล้ว"
-            st.rerun()
-        if woff:
-            logo_path.unlink(missing_ok=True)
-            save_env({"WATERMARK_TEXT": "", "WATERMARK_LOGO": ""})
-            st.session_state["wm_msg"] = "ปิดลายน้ำแล้ว"
-            st.rerun()
-        if wm["logo"]:
-            st.caption(f"ใช้โลโก้: {Path(wm['logo']).name}")
-
+    wm_on = watermark.enabled(wm)
     local = images.source() == "local"
-    files = images.inbox_files() if local else []
-    marked = [f for f in files if watermark.is_marked(f.read_bytes())]
-    todo = [f for f in files if f not in marked]
-    with right:
-        st.markdown("**ตัวอย่าง**")
-        if not watermark.enabled(wm):
-            st.info("ยังไม่ได้ตั้งลายน้ำ — ใส่ข้อความหรือโลโก้แล้วกดบันทึก")
-        elif todo:
-            try:
-                st.image(watermark.apply(todo[0].read_bytes(), wm), caption=todo[0].name, use_container_width=True)
-            except Exception as e:  # noqa: BLE001
-                st.warning(f"ทำตัวอย่างไม่ได้: {e}")
-        elif marked:
-            st.image(str(marked[0]), caption=f"{marked[0].name} (ใส่ลายน้ำแล้ว)", use_container_width=True)
-        else:
-            st.caption("ใส่รูปใน Inbox สักรูปเพื่อดูตัวอย่าง")
 
-    st.divider()
     if not local:
-        st.info("ใส่ลายน้ำลงไฟล์ได้เฉพาะตอนใช้โฟลเดอร์ในเครื่อง — ตอนใช้ Google Drive ระบบจะใส่ลายน้ำให้ตอนโพสต์แทน")
+        st.info("หน้านี้ใช้กับภาพในเครื่อง — ตอนนี้ตั้งให้ใช้ Google Drive อยู่ (เปลี่ยนได้ที่ ⚙️ ตั้งค่า → 3)")
     else:
-        m1, m2, m3 = st.columns(3)
-        m1.metric("ภาพใน Inbox", len(files))
-        m2.metric("ใส่ลายน้ำแล้ว", len(marked))
-        m3.metric("ยังไม่ใส่", len(todo))
-        st.caption(f"ต้นฉบับจะถูกย้ายไปเก็บที่ `{images.originals_dir()}` ไม่ถูกลบ "
-                   "ภาพที่ใส่ลายน้ำแล้วจะไม่ถูกใส่ซ้ำตอนโพสต์")
-        c1, c2, c3 = st.columns(3)
-        if c1.button(f"💧 ใส่ลายน้ำ {len(todo)} ภาพ", type="primary", use_container_width=True,
-                     disabled=not (todo and watermark.enabled(wm))):
-            bar_ = st.progress(0.0)
-            done, errors = 0, []
-            for i, f in enumerate(todo, 1):
-                try:
-                    if images.bake_watermark(f, wm):
-                        done += 1
-                except Exception as e:  # noqa: BLE001
-                    errors.append(f"{f.name}: {e}")
-                bar_.progress(i / len(todo))
-            st.session_state["wm_msg"] = f"ใส่ลายน้ำแล้ว {done} ภาพ — ต้นฉบับอยู่ในโฟลเดอร์ originals"
-            if errors:
-                st.session_state["wm_msg"] += " | ทำไม่ได้: " + "; ".join(errors[:5])
-            st.cache_data.clear()
-            st.rerun()
-        if c2.button("↩️ เอาต้นฉบับกลับ", use_container_width=True, disabled=not marked,
-                     help="ลบภาพที่ใส่ลายน้ำใน Inbox แล้วย้ายต้นฉบับกลับมาแทน ใช้ตอนอยากเปลี่ยนลายน้ำ"):
-            n, kept = images.restore_originals()
-            st.session_state["wm_msg"] = f"เอาต้นฉบับกลับ Inbox แล้ว {n} ภาพ" + (
-                f" (อีก {kept} ภาพโพสต์ไปแล้ว ต้นฉบับยังเก็บไว้ใน originals)" if kept else "")
-            st.rerun()
-        if c3.button("📂 เปิดโฟลเดอร์ต้นฉบับ", use_container_width=True):
-            open_folder(images.originals_dir())
-        if marked:
-            st.markdown("**ภาพที่ใส่ลายน้ำแล้ว**")
-            cols = st.columns(6)
-            for i, f in enumerate(marked[:12]):
-                cols[i % 6].image(str(f), caption=f.name, use_container_width=True)
+        queue_files = images.inbox_files()
+        marked = {f for f in queue_files if watermark.is_marked(f.read_bytes())}
+        log_all = autopost.load_log()
+        upcoming_posts = sorted((r for r in autopost.active(log_all)
+                                 if datetime.fromisoformat(r["publish_at_local"]) > autopost.now()),
+                                key=lambda r: r["publish_at_local"])
+        rejected = images.folder_files(images.rejected_dir())
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("⏳ รอโพสต์", len(queue_files))
+        m2.metric("💧 ใส่ลายน้ำแล้ว", f"{len(marked)}/{len(queue_files)}" if queue_files else "0")
+        m3.metric("🗓️ ตั้งเวลาแล้ว", len(upcoming_posts))
+        m4.metric("🚫 ไม่ผ่าน / เอาออก", len(rejected))
+
+        up_col, act_col = st.columns([3, 2], gap="large")
+        with up_col.container(border=True):
+            st.markdown("#### 📤 อัปโหลดภาพ")
+            n_up = st.session_state.get("up_n", 0)
+            ups = st.file_uploader("ลากภาพมาวาง หรือกดเลือก (เลือกได้หลายภาพ)", type=["jpg", "jpeg", "png", "webp"],
+                                   accept_multiple_files=True, key=f"uploader_{n_up}", label_visibility="collapsed")
+            auto_wm = st.checkbox("ใส่ลายน้ำทันที", value=wm_on, disabled=not wm_on,
+                                  help="ต้นฉบับจะถูกย้ายไปเก็บที่ images/originals" if wm_on
+                                  else "ตั้งลายน้ำก่อน (ด้านล่าง)")
+            if st.button(f"เพิ่ม {len(ups)} ภาพเข้าคิว" if ups else "เพิ่มเข้าคิว", type="primary",
+                         icon=":material/add_photo_alternate:", disabled=not ups, use_container_width=True):
+                saved, errs = 0, []
+                for u in ups:
+                    try:
+                        p = images.save_upload(u.name, u.getvalue())
+                        if auto_wm and wm_on:
+                            images.bake_watermark(p, wm)
+                        saved += 1
+                    except Exception as e:  # noqa: BLE001
+                        errs.append(f"{u.name}: {e}")
+                st.session_state["up_n"] = n_up + 1  # ล้างช่องอัปโหลด
+                flash(f"เพิ่ม {saved} ภาพเข้าคิวแล้ว" + (" พร้อมลายน้ำ" if auto_wm and wm_on else "")
+                      + (" | ไม่สำเร็จ: " + "; ".join(errs[:5]) if errs else ""), "warning" if errs else "success")
+
+        with act_col.container(border=True):
+            st.markdown("#### ⚡ จัดการทั้งคิว")
+            todo = [f for f in queue_files if f not in marked]
+            if st.button(f"ใส่ลายน้ำ {len(todo)} ภาพที่ยังไม่มี", icon=":material/water_drop:",
+                         use_container_width=True, disabled=not (todo and wm_on)):
+                bar_ = st.progress(0.0)
+                done, errs = 0, []
+                for i, f in enumerate(todo, 1):
+                    try:
+                        done += bool(images.bake_watermark(f, wm))
+                    except Exception as e:  # noqa: BLE001
+                        errs.append(f"{f.name}: {e}")
+                    bar_.progress(i / len(todo))
+                flash(f"ใส่ลายน้ำแล้ว {done} ภาพ — ต้นฉบับอยู่ในโฟลเดอร์ originals"
+                      + (" | ไม่สำเร็จ: " + "; ".join(errs[:5]) if errs else ""))
+            if st.button("เอาต้นฉบับกลับ (ถอดลายน้ำ)", icon=":material/undo:", use_container_width=True,
+                         disabled=not marked, help="ใช้ตอนอยากเปลี่ยนลายน้ำ: ถอดแล้วแก้ลายน้ำ แล้วกดใส่ใหม่"):
+                n, kept = images.restore_originals()
+                flash(f"เอาต้นฉบับกลับเข้าคิวแล้ว {n} ภาพ"
+                      + (f" (อีก {kept} ภาพโพสต์ไปแล้ว ต้นฉบับยังเก็บไว้)" if kept else ""))
+            if st.button("ตั้งเวลาโพสต์ภาพในคิว" + (" (ทดลอง)" if dry else ""), type="primary",
+                         icon=":material/event_upcoming:", use_container_width=True, disabled=not (ready and queue_files),
+                         help="ใช้ปุ่มสลับ 'ทดลองเท่านั้น' ที่แถบซ้าย เพื่อเลือกระหว่างทดลองกับโพสต์จริง"):
+                run("schedule", *(["--dry-run"] if dry else []))
+            if st.button("เปิดโฟลเดอร์ภาพ", icon=":material/folder_open:", use_container_width=True):
+                open_folder(images.inbox_dir().parent)
+
+        with st.expander("💧 ตั้งค่าลายน้ำ" + (" — เปิดอยู่" if wm_on else " — ปิดอยู่"), expanded=not wm_on):
+            left, right = st.columns([3, 2], gap="large")
+            with left:
+                logo_path = ROOT / "watermark_logo.png"
+                with st.form("f_wm", border=False):
+                    wtext = st.text_input("ข้อความลายน้ำ (เว้นว่าง = ไม่ใส่)", wm["text"], placeholder="@yourpage")
+                    up = st.file_uploader("หรืออัปโหลดโลโก้ .png พื้นใส (ถ้ามีโลโก้ จะใช้แทนข้อความ)", type=["png"])
+                    c1, c2 = st.columns(2)
+                    wpos = c1.selectbox("ตำแหน่ง", watermark.POSITIONS,
+                                        index=watermark.POSITIONS.index(wm["position"]),
+                                        format_func=lambda p: {"bottom-right": "ขวาล่าง", "bottom-left": "ซ้ายล่าง",
+                                                               "bottom-center": "กลางล่าง", "top-right": "ขวาบน",
+                                                               "top-left": "ซ้ายบน", "center": "กลางภาพ"}[p])
+                    wop = c2.slider("ความทึบ (%)", 10, 100, int(wm["opacity"] * 100))
+                    wsize = st.slider("ขนาด (% ของความกว้างภาพ)", 2, 40, int(round(wm["size"] * 100)),
+                                      help="ข้อความประมาณ 3-5, โลโก้ประมาณ 10-20")
+                    b1, b2 = st.columns(2)
+                    wsave = b1.form_submit_button("บันทึก", type="primary", icon=":material/save:",
+                                                  use_container_width=True)
+                    woff = b2.form_submit_button("ปิดลายน้ำ", icon=":material/block:", use_container_width=True)
+                if wsave:
+                    vals = {"WATERMARK_TEXT": wtext, "WATERMARK_POSITION": wpos,
+                            "WATERMARK_OPACITY": str(wop), "WATERMARK_SIZE": str(wsize)}
+                    if up is not None:
+                        logo_path.write_bytes(up.getvalue())
+                        vals["WATERMARK_LOGO"] = logo_path.name
+                    save_env(vals)
+                    flash("บันทึกลายน้ำแล้ว — ภาพที่ใส่ไปแล้วจะไม่เปลี่ยน ถ้าอยากเปลี่ยนให้กด 'เอาต้นฉบับกลับ' แล้วใส่ใหม่")
+                if woff:
+                    logo_path.unlink(missing_ok=True)
+                    save_env({"WATERMARK_TEXT": "", "WATERMARK_LOGO": ""})
+                    flash("ปิดลายน้ำแล้ว")
+                if wm["logo"]:
+                    st.caption(f"ใช้โลโก้: {Path(wm['logo']).name}")
+            with right:
+                sample = next((f for f in queue_files if f not in marked), None)
+                if not wm_on:
+                    st.info("ใส่ข้อความหรือโลโก้แล้วกดบันทึก จะเห็นตัวอย่างตรงนี้")
+                elif sample:
+                    try:
+                        st.image(watermark.apply(thumb(str(sample), sample.stat().st_mtime, 900), wm),
+                                 caption=f"ตัวอย่าง: {sample.name}", use_container_width=True)
+                    except Exception as e:  # noqa: BLE001
+                        st.warning(f"ทำตัวอย่างไม่ได้: {e}")
+                else:
+                    st.caption("อัปโหลดภาพสักภาพเพื่อดูตัวอย่าง")
+
+        view = st.segmented_control(
+            "ดูภาพ", ["⏳ รอโพสต์", "🗓️ ตั้งเวลาแล้ว", "🚫 ไม่ผ่าน / เอาออก", "🗂️ ต้นฉบับ"],
+            default="⏳ รอโพสต์", key="img_view", label_visibility="collapsed") or "⏳ รอโพสต์"
+
+        if view.startswith("⏳"):
+            st.caption("เรียงตามลำดับที่จะถูกโพสต์ · ⬆️ = ให้โพสต์ก่อน · 💧 = ใส่ลายน้ำภาพนี้ · 🗑️ = เอาออกจากคิว (ย้ายไปไม่ผ่าน)")
+
+            def inbox_actions(i: int, f: Path) -> None:
+                c1, c2, c3 = st.columns(3)
+                if c1.button("", key=f"front_{f.name}", icon=":material/vertical_align_top:", help="โพสต์ภาพนี้ก่อน",
+                             disabled=i == 0, use_container_width=True):
+                    images.move_to_front(f)
+                    flash(f"{f.name} จะถูกโพสต์ก่อน")
+                if c2.button("", key=f"wm_{f.name}", icon=":material/water_drop:", help="ใส่ลายน้ำภาพนี้",
+                             disabled=f in marked or not wm_on, use_container_width=True):
+                    images.bake_watermark(f, wm)
+                    flash(f"ใส่ลายน้ำ {f.name} แล้ว")
+                if c3.button("", key=f"rm_{f.name}", icon=":material/delete:", help="เอาออกจากคิว",
+                             use_container_width=True):
+                    images.remove_from_inbox(f)
+                    flash(f"เอา {f.name} ออกจากคิวแล้ว (อยู่ในหมวดไม่ผ่าน / เอาออก)")
+
+            gallery(queue_files, "queue_files", inbox_actions,
+                    label=lambda i, f: f"**#{i + 1}** · {'💧 ' if f in marked else ''}`{f.name}`")
+
+        elif view.startswith("🗓️"):
+            arch = images.archive_dir()
+            by_name = {r["filename"]: r for r in upcoming_posts}
+            files = [arch / r["filename"] for r in upcoming_posts if (arch / r["filename"]).exists()]
+            missing = len(upcoming_posts) - len(files)
+            st.caption("ภาพที่ตั้งเวลาไว้บน Facebook แล้ว เรียงตามเวลาโพสต์"
+                       + (f" · ไม่เจอไฟล์ภาพ {missing} โพสต์" if missing else ""))
+
+            def sched_label(i: int, f: Path) -> str:
+                r = by_name[f.name]
+                t = datetime.fromisoformat(r["publish_at_local"])
+                return f"**{t:%a %d %b · %H:%M}**  \n{(r.get('caption') or '').splitlines()[0][:60]}"
+
+            gallery(files, "sched", lambda i, f: None, label=sched_label)
+
+        elif view.startswith("🚫"):
+            st.caption("ภาพที่ AI ไม่ให้โพสต์ หรือที่คุณเอาออกจากคิว · ↩️ = กลับเข้าคิว")
+
+            def rej_actions(i: int, f: Path) -> None:
+                if st.button("กลับเข้าคิว", key=f"back_{f.name}", icon=":material/undo:", use_container_width=True):
+                    images.back_to_inbox(f)
+                    flash(f"{f.name} กลับเข้าคิวแล้ว")
+
+            gallery(rejected, "rej", rej_actions)
+
+        else:
+            st.caption("ต้นฉบับก่อนใส่ลายน้ำ (ไม่ถูกลบ) · ถ้าอยากเปลี่ยนลายน้ำ ใช้ปุ่ม 'เอาต้นฉบับกลับ' ด้านบน")
+            if st.button("เปิดโฟลเดอร์ต้นฉบับ", icon=":material/folder_open:"):
+                open_folder(images.originals_dir())
+            gallery(images.folder_files(images.originals_dir()), "orig", lambda i, f: None)
 
 # ---------- ภาพรวม ----------
 with tab_home:
