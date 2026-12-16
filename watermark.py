@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ROOT = Path(__file__).parent
 MARK = b"fb-autopost:watermarked"  # เก็บใน comment ของ JPEG กันใส่ลายน้ำซ้ำ
+JPEG_QUALITY = 97
 POSITIONS = ["bottom-right", "bottom-left", "bottom-center", "top-right", "top-left", "center"]
 FONT_CANDIDATES = [
     "arialbd.ttf", "Arial Bold.ttf", "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf",
@@ -108,7 +109,9 @@ def apply(image: bytes, cfg: dict | None = None, source_name: str | None = None)
     cfg = cfg or settings()
     if not enabled(cfg) or is_marked(image):
         return image
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(image))).convert("RGBA")
+    src = Image.open(io.BytesIO(image))
+    icc = src.info.get("icc_profile")  # เก็บโปรไฟล์สีเดิม สีจะได้ไม่เพี้ยน
+    img = ImageOps.exif_transpose(src).convert("RGBA")
     W, H = img.size
     if cfg["logo"]:
         mark = _logo_mark(cfg["logo"], W, cfg["size"], cfg["opacity"])
@@ -120,6 +123,7 @@ def apply(image: bytes, cfg: dict | None = None, source_name: str | None = None)
     y = pad if pos.startswith("top") else (H - mark.height) // 2 if pos == "center" else H - mark.height - pad
     img.alpha_composite(mark, (max(0, x), max(0, y)))
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=95,
-                                 comment=MARK + (b"|" + source_name.encode() if source_name else b""))
+    # คุณภาพสูง + เก็บสีเต็ม (4:4:4) ไม่ลดรายละเอียดสีตรงขอบ เช่น ปาก ชุดสีจัด
+    img.convert("RGB").save(buf, format="JPEG", quality=JPEG_QUALITY, subsampling=0, optimize=True,
+                            icc_profile=icc, comment=MARK + (b"|" + source_name.encode() if source_name else b""))
     return buf.getvalue()

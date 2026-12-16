@@ -112,9 +112,10 @@ def fit_for_facebook(image: bytes, name: str) -> tuple[bytes, str]:
     from PIL import Image
 
     img = Image.open(io.BytesIO(image))
-    img.thumbnail((2048, 2048))
+    icc = img.info.get("icc_profile")
+    img.thumbnail((2048, 2048), Image.LANCZOS)  # 2048 = ขนาดที่ Facebook ใช้แสดงสูงสุดอยู่แล้ว
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=90)
+    img.convert("RGB").save(buf, format="JPEG", quality=92, subsampling=0, optimize=True, icc_profile=icc)
     return buf.getvalue(), Path(name).stem + ".jpg"
 
 
