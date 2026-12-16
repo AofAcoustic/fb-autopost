@@ -32,6 +32,21 @@ LOG_PATH = Path(os.getenv("POST_LOG", "data/posts.json"))
 POSTS_PER_DAY = int(os.getenv("POSTS_PER_DAY", "5"))
 SCHEDULE_DAYS = max(1, min(28, int(os.getenv("SCHEDULE_DAYS", "1"))))  # ตั้งโพสต์ล่วงหน้ากี่วัน (Facebook ได้ไม่เกิน 30 วัน)
 AI_DISCLOSURE = os.getenv("AI_DISCLOSURE", "#AIart #AIgenerated").strip()
+
+
+def with_disclosure(caption: str) -> str:
+    """ต่อป้าย AI ท้ายแคปชัน: ถ้าบรรทัดสุดท้ายเป็นแฮชแท็กอยู่แล้ว ใส่ต่อในบรรทัดเดียวกัน"""
+    caption = caption.rstrip()
+    if not AI_DISCLOSURE:
+        return caption
+    have = {w.lower() for w in caption.split()}
+    tags = " ".join(t for t in AI_DISCLOSURE.split() if t.lower() not in have)
+    if not tags:
+        return caption
+    last = caption.rsplit("\n", 1)[-1].split()
+    if last and all(w.startswith("#") for w in last):
+        return f"{caption} {tags}"
+    return f"{caption}\n\n{tags}"
 FB_MAX_BYTES = 8 * 1024 * 1024
 SETTLE = timedelta(hours=48)       # ยอดถือว่านิ่งหลังจากนี้
 TRACK_FOR = timedelta(days=14)     # เลิกอัปเดตยอดหลังจากนี้
@@ -172,7 +187,7 @@ def cmd_schedule(dry_run: bool) -> None:
                 print(f"🚫 ไม่โพสต์ภาพนี้: {result.skip_reason}"
                       + (f" — ย้ายไป {where}" if where else ""), flush=True)
                 continue
-            caption = result.caption + (f"\n\n{AI_DISCLOSURE}" if AI_DISCLOSURE else "")
+            caption = with_disclosure(result.caption)
             print(caption)
             if dry_run:
                 failures, si = 0, si + 1

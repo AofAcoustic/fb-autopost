@@ -225,8 +225,7 @@ with tab_try:
                 elif res is not None and res.skip:
                     st.error(f"🚫 ห้ามโพสต์ภาพนี้: {res.skip_reason}")
                 elif res is not None:
-                    disclosure = f"\n\n{autopost.AI_DISCLOSURE}" if autopost.AI_DISCLOSURE else ""
-                    st.text_area("แคปชัน", res.caption + disclosure, height=150, key=f"ta_{use}_{f['id']}")
+                    st.text_area("แคปชัน", autopost.with_disclosure(res.caption), height=150, key=f"ta_{use}_{f['id']}")
                     st.caption(" · ".join(v for v in res.tags.model_dump().values()))
 
 # ---------- ผลโพสต์ ----------
