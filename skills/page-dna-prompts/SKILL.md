@@ -160,7 +160,7 @@ python scripts/build_jobs.py <set_folder> --send http://127.0.0.1:8188
 
 Model names, LoRA, steps and sizes are in `scripts/config.json`. Change them there if Aof's workflow changes. The defaults match his Krea 2 workflow: Krea2 Realism model, Qwen3-VL CLIP (type krea2), Wan 2.1 VAE, LoRA at 0.8, euler/simple, cfg 1, 20 steps in two passes with a 1.5x bicubic latent upscale between them.
 
-Put the set in `prompt_sets/<set_name>/` of the fb-autopost project and zip the folder. Send Aof the zip with a short Thai list of the scenes. He uploads the zip (or pulls the repo) in the fb-autopost UI tab 🖼️ สร้างภาพ, which queues the jobs on his local ComfyUI and pulls finished images into the inbox. Generated images go to `images/inbox` of the fb-autopost project for posting; the auto-poster re-checks every image and moves any that break the rules to `images/rejected`.
+Put the set in `prompt_sets/<set_name>/` of the fb-autopost project and zip the folder. Send Aof the zip with a short Thai list of the scenes. He queues it on his local ComfyUI with `python skills/page-dna-prompts/scripts/build_jobs.py prompt_sets/<set_name> --send http://127.0.0.1:8188` and copies the images he likes into `images/inbox`. Generated images go to `images/inbox` of the fb-autopost project for posting; the auto-poster re-checks every image and moves any that break the rules to `images/rejected`.
 
 ## Example
 

@@ -55,9 +55,39 @@ def now() -> datetime:
     return datetime.now(TZ)
 
 
+def page_id() -> str:
+    return os.getenv("FB_PAGE_ID", "")
+
+
+def this_page(log: list[dict]) -> list[dict]:
+    """โพสต์ของเพจที่ตั้งค่าอยู่ (โพสต์เก่าที่ไม่ได้บันทึกเพจไว้ นับเป็นของเพจนี้)"""
+    pid = page_id()
+    return [r for r in log if r.get("page_id", pid) == pid]
+
+
+def active(log: list[dict]) -> list[dict]:
+    """โพสต์ที่ยังกันไม่ให้ตั้งซ้ำ: ของเพจนี้ และยังไม่ถูกล้างประวัติ"""
+    return [r for r in this_page(log) if not r.get("cleared")]
+
+
 def measured(log: list[dict]) -> list[dict]:
+    """โพสต์ของเพจนี้ที่ยอดนิ่งแล้ว ใช้เรียนรู้เวลา/ความชอบ (รวมที่ล้างประวัติแล้ว เพราะยอดยังใช้ได้)"""
     cutoff = now() - SETTLE
-    return [r for r in log if r.get("stats") and datetime.fromisoformat(r["publish_at_local"]) <= cutoff]
+    return [r for r in this_page(log)
+            if r.get("stats") and datetime.fromisoformat(r["publish_at_local"]) <= cutoff]
+
+
+def clear_history() -> tuple[int, int]:
+    """ล้างประวัติของเพจนี้: รูปและช่วงเวลาเดิมตั้งโพสต์ใหม่ได้ ยอดเดิมยังเก็บไว้ใช้เรียนรู้
+    คืน (จำนวนที่ล้าง, จำนวนที่ยังตั้งเวลาค้างอยู่บน Facebook)"""
+    log, t = load_log(), now()
+    targets = active(log)
+    for r in targets:
+        r["cleared"] = True
+        r["cleared_at"] = t.isoformat()
+    save_log(log)
+    upcoming = sum(datetime.fromisoformat(r["publish_at_local"]) > t for r in targets)
+    return len(targets), upcoming
 
 
 # ---------- schedule ----------
@@ -82,8 +112,9 @@ def drop_deleted(log: list[dict]) -> list[dict]:
         return log
     recent = now() - timedelta(days=3)
     keep, dropped = [], []
+    mine = {id(r) for r in active(log)}  # เช็กเฉพาะโพสต์ของเพจนี้ token เพจอื่นเช็กไม่ได้
     for r in log:
-        if datetime.fromisoformat(r["publish_at_local"]) >= recent:
+        if id(r) in mine and datetime.fromisoformat(r["publish_at_local"]) >= recent:
             ids = [i for i in (r.get("post_id"), r.get("photo_id")) if i]
             if ids and any(facebook.exists(i) is False for i in ids):
                 dropped.append(r)
@@ -106,14 +137,14 @@ def cmd_schedule(dry_run: bool) -> None:
 
     log = drop_deleted(load_log())
     slots = timing.next_window(now(), POSTS_PER_DAY, measured(log), days=SCHEDULE_DAYS)
-    taken = [datetime.fromisoformat(r["publish_at_local"]) for r in log]
+    taken = [datetime.fromisoformat(r["publish_at_local"]) for r in active(log)]
     slots = [(dt, why) for dt, why in slots
              if all(abs(dt - t) > timedelta(minutes=45) for t in taken)]
     if not slots:
         print("ไม่มีช่วงเวลาว่างที่ต้องตั้งโพสต์")
         return
 
-    used = {r["drive_file_id"] for r in log}
+    used = {r["drive_file_id"] for r in active(log)}
     queue = [f for f in images.list_inbox(len(slots) + len(used) + 20) if f["id"] not in used]
     if len(queue) < len(slots):
         print(f"⚠️ รูปใน Inbox มี {len(queue)} รูป แต่มี {len(slots)} ช่วงเวลา", file=sys.stderr)
@@ -165,6 +196,7 @@ def cmd_schedule(dry_run: bool) -> None:
             continue
 
         log.append({
+            "page_id": page_id(),
             "drive_file_id": f["id"],
             "filename": f["name"],
             "photo_id": fb.get("id"),
@@ -190,7 +222,7 @@ def cmd_collect() -> None:
 
     log, t = load_log(), now()
     updated = 0
-    for r in log:
+    for r in this_page(log):
         published = datetime.fromisoformat(r["publish_at_local"])
         if published > t - timedelta(hours=1) or published < t - TRACK_FOR - timedelta(days=1):
             continue
@@ -242,7 +274,8 @@ def cmd_plan() -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["drive-login", "schedule", "collect", "analyze", "plan", "daily"])
+    p.add_argument("command", choices=["drive-login", "schedule", "collect", "analyze", "plan", "daily",
+                                           "clear-history"])
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
 
@@ -255,6 +288,11 @@ def main() -> None:
         cmd_collect()
     elif a.command == "analyze":
         cmd_analyze()
+    elif a.command == "clear-history":
+        n, upcoming = clear_history()
+        print(f"ล้างประวัติแล้ว {n} โพสต์ — รูปเดิมตั้งโพสต์ใหม่ได้"
+              + (f" (ยังมี {upcoming} โพสต์ตั้งเวลาค้างบน Facebook ลบที่ Facebook ด้วยถ้าไม่อยากให้ขึ้นซ้ำ)"
+                 if upcoming else ""))
     elif a.command == "plan":
         cmd_plan()
     elif a.command == "daily":
