@@ -140,25 +140,70 @@ def back_to_inbox(path: Path) -> Path:
     return dest
 
 
+def _source_of(path: Path) -> tuple[bytes, dict, str | None]:
+    """ต้นฉบับของภาพใน Inbox: (bytes ต้นฉบับ, meta ของไฟล์ปัจจุบัน, ชื่อต้นฉบับใน originals หรือ None)"""
+    import watermark
+
+    data = path.read_bytes()
+    meta = watermark.read_meta(data)
+    orig = originals_dir() / meta["orig"] if meta["orig"] else None
+    if orig and orig.is_file():
+        return orig.read_bytes(), meta, orig.name
+    return data, meta, None
+
+
+def _replace_in_inbox(src: Path, out: bytes, original: Path | None) -> Path:
+    """เขียนผลลัพธ์แทนไฟล์เดิมใน Inbox (เป็น .jpg) ย้ายต้นฉบับไป originals ถ้ายังไม่ได้ย้าย คงลำดับคิว"""
+    mtime = src.stat().st_mtime
+    tmp = src.with_name(f".{src.stem}.tmp")
+    tmp.write_bytes(out)  # เขียนให้เสร็จก่อนค่อยย้าย/ลบ ถ้าพังกลางทางไฟล์เดิมยังอยู่
+    if original is not None:
+        shutil.move(str(src), str(original))
+        dest = _free_name(src.parent, src.stem, ".jpg")
+    elif src.suffix.lower() == ".jpg":
+        dest = src
+    else:
+        src.unlink()
+        dest = _free_name(src.parent, src.stem, ".jpg")
+    tmp.replace(dest)
+    os.utime(dest, (mtime, mtime))
+    return dest
+
+
 def bake_watermark(src: Path, cfg: dict | None = None) -> Path | None:
     """ใส่ลายน้ำลงไฟล์ใน Inbox: ต้นฉบับย้ายไป originals แล้วเขียนภาพมีลายน้ำ (.jpg) ไว้แทน
     คืน path ภาพใหม่ หรือ None ถ้าภาพนี้มีลายน้ำแล้ว"""
     import watermark
 
     data = src.read_bytes()
-    if watermark.is_marked(data):
+    meta = watermark.read_meta(data)
+    if meta["wm"]:
         return None
+    if meta["orig"] and (originals_dir() / meta["orig"]).is_file():  # แต่งฟิลเตอร์ไว้แล้ว ต้นฉบับเก็บอยู่แล้ว
+        return _replace_in_inbox(src, watermark.apply(data, cfg), None)
     od = originals_dir()
     od.mkdir(parents=True, exist_ok=True)
     original = _free_name(od, src.stem, src.suffix)
-    tmp = src.with_name(f".{src.stem}.wm.tmp")
-    tmp.write_bytes(watermark.apply(data, cfg, source_name=original.name))  # เสร็จก่อนค่อยย้ายต้นฉบับ
-    mtime = src.stat().st_mtime
-    shutil.move(str(src), str(original))
-    dest = _free_name(src.parent, src.stem, ".jpg")
-    tmp.replace(dest)
-    os.utime(dest, (mtime, mtime))  # คงลำดับคิวเดิม
-    return dest
+    return _replace_in_inbox(src, watermark.apply(data, cfg, source_name=original.name), original)
+
+
+def apply_filter(src: Path, params: dict, name: str, wm_cfg: dict | None = None) -> Path:
+    """ใส่ฟิลเตอร์ให้ภาพใน Inbox โดยแต่งจากต้นฉบับเสมอ (เปลี่ยนฟิลเตอร์กี่ครั้งก็ไม่เสียคุณภาพสะสม)
+    ภาพที่มีลายน้ำอยู่แล้ว จะใส่ลายน้ำให้ใหม่ทับฟิลเตอร์ (ลายน้ำไม่ติดสีฟิลเตอร์)"""
+    import filters
+    import watermark
+
+    base, meta, orig_name = _source_of(src)
+    od = originals_dir()
+    od.mkdir(parents=True, exist_ok=True)
+    original = None if orig_name else _free_name(od, src.stem, src.suffix)
+    img, icc = filters.render_bytes(base, params)
+    new_meta = {"wm": False, "filter": "" if filters.is_identity(params) else name,
+                "orig": orig_name or original.name}
+    out = watermark.save_jpeg(img, new_meta, icc)
+    if meta["wm"]:
+        out = watermark.apply(out, wm_cfg)
+    return _replace_in_inbox(src, out, original)
 
 
 def restore_originals() -> tuple[int, int]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -12,8 +13,10 @@ from pathlib import Path
 import altair as alt
 import pandas as pd
 import streamlit as st
+from PIL import Image, ImageOps
 
 import autopost
+import filters
 import images
 import timing
 
@@ -262,7 +265,8 @@ with tab_img:
         st.info("หน้านี้ใช้กับภาพในเครื่อง — ตอนนี้ตั้งให้ใช้ Google Drive อยู่ (เปลี่ยนได้ที่ ⚙️ ตั้งค่า → 3)")
     else:
         queue_files = images.inbox_files()
-        marked = {f for f in queue_files if watermark.is_marked(f.read_bytes())}
+        metas = {f: watermark.read_meta(f) for f in queue_files}
+        marked = {f for f in queue_files if metas[f]["wm"]}
         log_all = autopost.load_log()
         upcoming_posts = sorted((r for r in autopost.active(log_all)
                                  if datetime.fromisoformat(r["publish_at_local"]) > autopost.now()),
@@ -314,8 +318,9 @@ with tab_img:
                     bar_.progress(i / len(todo))
                 flash(f"ใส่ลายน้ำแล้ว {done} ภาพ — ต้นฉบับอยู่ในโฟลเดอร์ originals"
                       + (" | ไม่สำเร็จ: " + "; ".join(errs[:5]) if errs else ""))
-            if st.button("เอาต้นฉบับกลับ (ถอดลายน้ำ)", icon=":material/undo:", use_container_width=True,
-                         disabled=not marked, help="ใช้ตอนอยากเปลี่ยนลายน้ำ: ถอดแล้วแก้ลายน้ำ แล้วกดใส่ใหม่"):
+            edited = [f for f in queue_files if metas[f]["orig"]]
+            if st.button("เอาต้นฉบับกลับ (ถอดฟิลเตอร์/ลายน้ำ)", icon=":material/undo:", use_container_width=True,
+                         disabled=not edited, help="ใช้ตอนอยากเปลี่ยนลายน้ำ หรือเลิกใช้ฟิลเตอร์: ได้ภาพต้นฉบับกลับมาในคิว"):
                 n, kept = images.restore_originals()
                 flash(f"เอาต้นฉบับกลับเข้าคิวแล้ว {n} ภาพ"
                       + (f" (อีก {kept} ภาพโพสต์ไปแล้ว ต้นฉบับยังเก็บไว้)" if kept else ""))
@@ -373,6 +378,120 @@ with tab_img:
                 else:
                     st.caption("อัปโหลดภาพสักภาพเพื่อดูตัวอย่าง")
 
+        # ---- ฟิลเตอร์ ----
+
+        presets = filters.all_presets()
+        flat = {f"{g} · {n}": p for g, items in presets.items() for n, p in items.items()}
+        NONE = "— ไม่ใช้พรีเซ็ต (ปรับเอง) —"
+
+        def load_preset() -> None:
+            p = flat.get(st.session_state["flt_preset"], filters.DEFAULT)
+            for k in list(filters.CONTROLS) + ["strength"]:
+                st.session_state[f"flt_{k}"] = float(p[k]) if k == "exposure" else int(p[k])
+
+        if "flt_strength" not in st.session_state:
+            st.session_state["flt_preset"] = NONE
+            load_preset()
+        if st.session_state.get("flt_pending") in flat:  # เพิ่งนำเข้า/บันทึก: เลือกพรีเซ็ตนั้นให้เลย
+            st.session_state["flt_preset"] = st.session_state.pop("flt_pending")
+            load_preset()
+
+        with st.expander("🎨 ฟิลเตอร์ภาพ", expanded=st.session_state.get("flt_open", False)):
+            if not queue_files:
+                st.caption("อัปโหลดภาพเข้าคิวก่อน แล้วค่อยเลือกฟิลเตอร์")
+            else:
+                ctl, prev = st.columns([2, 3], gap="large")
+                with ctl:
+                    st.selectbox("พรีเซ็ต", [NONE] + list(flat), key="flt_preset", on_change=load_preset,
+                                 help="เลือกแล้วปรับค่าต่อได้ ค่าที่ปรับจะใช้กับภาพตอนกดปุ่มด้านล่าง")
+                    strength = st.slider("ความเข้มของฟิลเตอร์ (%)", 0, 200, key="flt_strength",
+                                         help="100% = ตามพรีเซ็ต · ต่ำกว่า = อ่อนลง · สูงกว่า (ถึง 200%) = เข้มกว่าพรีเซ็ต")
+                    params = {}
+                    for grp in ("แสง", "สี", "เอฟเฟกต์"):
+                        st.markdown(f"**{grp}**")
+                        for k, (label, lo, hi, g) in filters.CONTROLS.items():
+                            if g != grp:
+                                continue
+                            if k == "exposure":
+                                params[k] = st.slider(label, float(lo), float(hi), step=0.05, key=f"flt_{k}")
+                            else:
+                                params[k] = st.slider(label, int(lo), int(hi), key=f"flt_{k}")
+                    params["strength"] = strength
+                    base_p = flat.get(st.session_state["flt_preset"], filters.DEFAULT)
+                    params |= {k: base_p[k] for k in ("bw", "tone", "lut")}  # ขาวดำ/โทนสี/LUT มาจากพรีเซ็ต
+                    fname = (st.session_state["flt_preset"].split(" · ", 1)[-1]
+                             if st.session_state["flt_preset"] != NONE else "ปรับเอง")
+                    if any(params[k] != base_p[k] for k in filters.CONTROLS) and fname != "ปรับเอง":
+                        fname += " (ปรับ)"
+                    if strength != 100:
+                        fname += f" {strength}%"
+                with prev:
+                    pick = st.selectbox("ภาพตัวอย่าง", queue_files, format_func=lambda f: f.name, key="flt_sample")
+                    base, _, _ = images._source_of(pick)
+                    small = ImageOps.exif_transpose(Image.open(io.BytesIO(base))).convert("RGB")
+                    small.thumbnail((700, 1000))
+                    b1, b2 = st.columns(2)
+                    b1.image(small, caption="ต้นฉบับ", use_container_width=True)
+                    b2.image(filters.render(small, params), caption=fname, use_container_width=True)
+                    st.caption("ฟิลเตอร์แต่งจากต้นฉบับเสมอ เปลี่ยนกี่ครั้งคุณภาพก็ไม่ลดสะสม · "
+                               "ภาพที่มีลายน้ำ ระบบจะใส่ลายน้ำให้ใหม่ทับฟิลเตอร์")
+                    a1, a2 = st.columns(2)
+                    if a1.button("ใช้กับภาพนี้", type="primary", icon=":material/check:", use_container_width=True):
+                        st.session_state["flt_open"] = True
+                        images.apply_filter(pick, params, fname, wm)
+                        flash(f"ใส่ฟิลเตอร์ {fname} ให้ {pick.name} แล้ว")
+                    if a2.button(f"ใช้กับทุกภาพในคิว ({len(queue_files)})", icon=":material/done_all:",
+                                 use_container_width=True):
+                        st.session_state["flt_open"] = True
+                        bar_ = st.progress(0.0, text="กำลังใส่ฟิลเตอร์…")
+                        errs = []
+                        for i, f in enumerate(queue_files, 1):
+                            try:
+                                images.apply_filter(f, params, fname, wm)
+                            except Exception as e:  # noqa: BLE001
+                                errs.append(f"{f.name}: {e}")
+                            bar_.progress(i / len(queue_files), text=f"กำลังใส่ฟิลเตอร์… {i}/{len(queue_files)}")
+                        flash(f"ใส่ฟิลเตอร์ {fname} ให้ {len(queue_files) - len(errs)} ภาพแล้ว"
+                              + (" | ไม่สำเร็จ: " + "; ".join(errs[:5]) if errs else ""))
+                    with st.popover("บันทึก / จัดการพรีเซ็ต", icon=":material/bookmark_add:", use_container_width=True):
+                        new_name = st.text_input("ชื่อพรีเซ็ตใหม่", placeholder="เช่น Soft Milk ของฉัน")
+                        if st.button("บันทึกค่าปัจจุบันเป็นพรีเซ็ต", disabled=not new_name.strip()):
+                            st.session_state["flt_open"] = True
+                            filters.save_my_preset(new_name, params)
+                            st.session_state["flt_pending"] = f"ของฉัน · {new_name.strip()}"
+                            flash(f"บันทึกพรีเซ็ต {new_name.strip()} แล้ว (อยู่ในหมวด 'ของฉัน')")
+                        mine = filters.load_my_presets()
+                        if mine:
+                            gone = st.selectbox("ลบพรีเซ็ตของฉัน", list(mine))
+                            if st.button("ลบ", icon=":material/delete:"):
+                                st.session_state["flt_open"] = True
+                                filters.delete_my_preset(gone)
+                                flash(f"ลบพรีเซ็ต {gone} แล้ว")
+                    st.markdown("**📥 นำเข้าฟิลเตอร์**")
+                    ups_f = st.file_uploader(
+                        "นำเข้าฟิลเตอร์", type=filters.IMPORT_TYPES, accept_multiple_files=True,
+                        key=f"flt_up_{st.session_state.get('flt_up_n', 0)}", label_visibility="collapsed",
+                        help=".xmp / .dng / .lrtemplate = พรีเซ็ตแบบ Lightroom (LightCraft, Lightroom, VSCO ฯลฯ ส่งออกได้) · "
+                             ".cube = LUT (Photoshop, DaVinci, CapCut) · .json = พรีเซ็ตที่ส่งออกจากหน้านี้")
+                    if ups_f and st.button(f"นำเข้า {len(ups_f)} ไฟล์", icon=":material/download:", type="primary"):
+                        st.session_state["flt_open"] = True
+                        got, bad = [], []
+                        for u in ups_f:
+                            try:
+                                got += filters.import_filter(u.name, u.getvalue())
+                            except Exception as e:  # noqa: BLE001
+                                bad.append(f"{u.name}: {e}")
+                        st.session_state["flt_up_n"] = st.session_state.get("flt_up_n", 0) + 1
+                        if got:
+                            st.session_state["flt_pending"] = got[0]
+                        flash((f"นำเข้าแล้ว: {', '.join(got)}" if got else "นำเข้าไม่สำเร็จ")
+                              + (" | อ่านไม่ได้: " + "; ".join(bad) if bad else ""),
+                              "success" if got and not bad else "warning" if got else "error")
+                    if filters.load_my_presets():
+                        st.download_button("ส่งออกพรีเซ็ตของฉัน (.json)", filters.export_my_presets(),
+                                           file_name="my_presets.json", mime="application/json",
+                                           icon=":material/upload:")
+
         view = st.segmented_control(
             "ดูภาพ", ["⏳ รอโพสต์", "🗓️ ตั้งเวลาแล้ว", "🚫 ไม่ผ่าน / เอาออก", "🗂️ ต้นฉบับ"],
             default="⏳ รอโพสต์", key="img_view", label_visibility="collapsed") or "⏳ รอโพสต์"
@@ -396,7 +515,8 @@ with tab_img:
                     flash(f"เอา {f.name} ออกจากคิวแล้ว (อยู่ในหมวดไม่ผ่าน / เอาออก)")
 
             gallery(queue_files, "queue_files", inbox_actions,
-                    label=lambda i, f: f"**#{i + 1}** · {'💧 ' if f in marked else ''}`{f.name}`")
+                    label=lambda i, f: f"**#{i + 1}** · {'💧 ' if f in marked else ''}"
+                                       f"{'🎨 ' + metas[f]['filter'] + ' · ' if metas[f]['filter'] else ''}`{f.name}`")
 
         elif view.startswith("🗓️"):
             arch = images.archive_dir()

@@ -1,6 +1,6 @@
 """ใส่ลายน้ำ (ข้อความหรือโลโก้) ลงภาพก่อนโพสต์
 
-ตั้งค่าใน .env (หรือในหน้า UI → ตั้งค่า → 5. ลายน้ำ):
+ตั้งค่าใน .env (หรือในหน้า UI → 🖼️ จัดการภาพ → ตั้งค่าลายน้ำ):
   WATERMARK_TEXT      ข้อความ เช่น @mypage  (ว่าง + ไม่มีโลโก้ = ไม่ใส่ลายน้ำ)
   WATERMARK_LOGO      path ไฟล์โลโก้ .png (พื้นใส) ถ้ามี จะใช้โลโก้แทนข้อความ
   WATERMARK_POSITION  bottom-right | bottom-left | bottom-center | top-right | top-left | center
@@ -85,23 +85,56 @@ def _logo_mark(path: str, width: int, size: float, opacity: float) -> Image.Imag
     return logo
 
 
-def is_marked(image: bytes) -> bool:
-    """ภาพนี้ใส่ลายน้ำจากโปรแกรมนี้ไปแล้วหรือยัง"""
+META = b"fb-autopost:v2"  # comment ของ JPEG: บอกว่าแต่ง/ใส่ลายน้ำแล้ว และต้นฉบับชื่ออะไร
+
+
+def read_meta(image: bytes | Path) -> dict:
+    """{"wm": ใส่ลายน้ำแล้วไหม, "filter": ชื่อฟิลเตอร์ หรือ "", "orig": ชื่อไฟล์ต้นฉบับใน originals หรือ ""}"""
+    meta = {"wm": False, "filter": "", "orig": ""}
     try:
-        return MARK in (Image.open(io.BytesIO(image)).info.get("comment") or b"")
+        with Image.open(image if isinstance(image, Path) else io.BytesIO(image)) as im:  # อ่านแค่ส่วนหัวไฟล์
+            c = im.info.get("comment") or b""
     except Exception:  # noqa: BLE001
-        return False
+        return meta
+    if isinstance(c, str):
+        c = c.encode()
+    if c.startswith(MARK):  # รูปแบบเดิม: fb-autopost:watermarked|<orig>
+        meta["wm"] = True
+        meta["orig"] = c[len(MARK) + 1:].decode("utf-8", "replace") if c.startswith(MARK + b"|") else ""
+    elif c.startswith(META + b"|"):
+        for part in c[len(META) + 1:].decode("utf-8", "replace").split("|"):
+            k, _, v = part.partition("=")
+            if k == "orig":  # อยู่ท้ายสุดเสมอ
+                meta["orig"] = c.decode("utf-8", "replace").split("|orig=", 1)[1]
+                break
+            if k == "wm":
+                meta["wm"] = v == "1"
+            elif k == "filter":
+                meta["filter"] = v
+    return meta
+
+
+def encode_meta(meta: dict) -> bytes:
+    f = (meta.get("filter") or "").replace("|", "/")
+    return META + f"|wm={int(bool(meta.get('wm')))}|filter={f}|orig={meta.get('orig') or ''}".encode()
+
+
+def save_jpeg(img: Image.Image, meta: dict, icc: bytes | None = None) -> bytes:
+    """บันทึก JPEG คุณภาพสูง (สีเต็ม 4:4:4) พร้อม meta และโปรไฟล์สีเดิม"""
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=JPEG_QUALITY, subsampling=0, optimize=True,
+                            icc_profile=icc, comment=encode_meta(meta))
+    return buf.getvalue()
+
+
+def is_marked(image: bytes | Path) -> bool:
+    """ภาพนี้ใส่ลายน้ำจากโปรแกรมนี้ไปแล้วหรือยัง"""
+    return read_meta(image)["wm"]
 
 
 def original_name(image: bytes) -> str | None:
-    """ชื่อไฟล์ต้นฉบับที่บันทึกไว้ในภาพที่ใส่ลายน้ำแล้ว"""
-    try:
-        comment = Image.open(io.BytesIO(image)).info.get("comment") or b""
-    except Exception:  # noqa: BLE001
-        return None
-    if not comment.startswith(MARK + b"|"):
-        return None
-    return comment[len(MARK) + 1:].decode("utf-8", "replace") or None
+    """ชื่อไฟล์ต้นฉบับ (ใน originals) ของภาพที่แต่ง/ใส่ลายน้ำแล้ว"""
+    return read_meta(image)["orig"] or None
 
 
 def apply(image: bytes, cfg: dict | None = None, source_name: str | None = None) -> bytes:
@@ -122,8 +155,6 @@ def apply(image: bytes, cfg: dict | None = None, source_name: str | None = None)
     x = {"left": pad, "right": W - mark.width - pad}.get(pos.split("-")[-1], (W - mark.width) // 2)
     y = pad if pos.startswith("top") else (H - mark.height) // 2 if pos == "center" else H - mark.height - pad
     img.alpha_composite(mark, (max(0, x), max(0, y)))
-    buf = io.BytesIO()
-    # คุณภาพสูง + เก็บสีเต็ม (4:4:4) ไม่ลดรายละเอียดสีตรงขอบ เช่น ปาก ชุดสีจัด
-    img.convert("RGB").save(buf, format="JPEG", quality=JPEG_QUALITY, subsampling=0, optimize=True,
-                            icc_profile=icc, comment=MARK + (b"|" + source_name.encode() if source_name else b""))
-    return buf.getvalue()
+    meta = read_meta(image)
+    meta.update(wm=True, orig=source_name or meta["orig"])
+    return save_jpeg(img, meta, icc)
