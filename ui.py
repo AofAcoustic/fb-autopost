@@ -246,6 +246,66 @@ def gallery(files: list[Path], key: str, actions, per_row: int = 5, page: int = 
             st.rerun()
 
 
+def _b64(img: Image.Image) -> str:
+    import base64
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def compare_view(before: Image.Image, after: Image.Image, mode: str, height: int, label: str) -> None:
+    """ภาพตัวอย่างฟิลเตอร์ 3 แบบ: ภาพใหญ่ / ซ้าย-ขวา / สไลด์เทียบ"""
+    import html as _html
+    import streamlit.components.v1 as components
+
+    b, a, lab = _b64(before), _b64(after), _html.escape(label)
+    css = """<style>
+    body{margin:0;font-family:'Prompt',sans-serif;color:#555}
+    .wrap{display:flex;justify-content:center;gap:10px;height:%dpx}
+    .pane{position:relative;display:flex;flex-direction:column;align-items:center;min-width:0}
+    .pane img{max-height:calc(%dpx - 26px);max-width:100%%;border-radius:12px;display:block}
+    .cap{font-size:13px;margin-top:6px}
+    .cmp{position:relative;display:inline-block;max-height:calc(%dpx - 26px);user-select:none;touch-action:none}
+    .cmp img{display:block;max-height:calc(%dpx - 26px);max-width:100%%;border-radius:12px}
+    .cmp .top{position:absolute;inset:0;width:100%%;height:100%%;clip-path:inset(0 0 0 50%%)}
+    .bar{position:absolute;top:0;bottom:0;left:50%%;width:3px;background:#fff;box-shadow:0 0 6px #0008;transform:translateX(-50%%);pointer-events:none}
+    .knob{position:absolute;top:50%%;left:50%%;width:38px;height:38px;border-radius:50%%;background:#E0457B;color:#fff;
+          transform:translate(-50%%,-50%%);display:flex;align-items:center;justify-content:center;font-size:16px;
+          box-shadow:0 2px 8px #0006;pointer-events:none}
+    .tag{position:absolute;top:10px;padding:3px 10px;border-radius:99px;background:#0007;color:#fff;font-size:12px;pointer-events:none}
+    .hold{cursor:pointer}
+    </style>""" % ((height,) * 4)
+    if mode == "side":
+        body = (f'<div class="wrap"><div class="pane"><img src="{b}"><div class="cap">ต้นฉบับ</div></div>'
+                f'<div class="pane"><img src="{a}"><div class="cap">{lab}</div></div></div>')
+    elif mode == "slide":
+        body = f"""<div class="wrap"><div class="pane"><div class="cmp" id="c">
+          <img src="{b}" draggable="false"><img class="top" id="t" src="{a}" draggable="false">
+          <div class="bar" id="bar"></div><div class="knob" id="k">⇆</div>
+          <div class="tag" style="left:10px">ต้นฉบับ</div><div class="tag" style="right:10px">{lab}</div></div>
+          <div class="cap">ลากเส้นกลางภาพไปซ้าย-ขวาเพื่อเทียบ</div></div></div>
+        <script>
+        const c=document.getElementById('c'),t=document.getElementById('t'),bar=document.getElementById('bar'),k=document.getElementById('k');
+        let drag=false;
+        function set(x){{const r=c.getBoundingClientRect();let p=Math.min(100,Math.max(0,(x-r.left)/r.width*100));
+          t.style.clipPath='inset(0 0 0 '+p+'%)';bar.style.left=p+'%';k.style.left=p+'%';}}
+        c.addEventListener('pointerdown',e=>{{e.preventDefault();drag=true;c.setPointerCapture(e.pointerId);set(e.clientX)}});
+        c.addEventListener('pointermove',e=>{{if(drag)set(e.clientX)}});
+        ['pointerup','pointercancel'].forEach(n=>c.addEventListener(n,()=>drag=false));
+        c.addEventListener('dragstart',e=>e.preventDefault());
+        </script>"""
+    else:  # ภาพใหญ่: กดค้างเพื่อดูต้นฉบับ
+        body = f"""<div class="wrap"><div class="pane"><div class="cmp hold" id="c">
+          <img id="i" src="{a}" draggable="false"><div class="tag" style="left:10px" id="g">{lab}</div></div>
+          <div class="cap">กดค้างที่ภาพเพื่อดูต้นฉบับ</div></div></div>
+        <script>
+        const c=document.getElementById('c'),i=document.getElementById('i'),g=document.getElementById('g');
+        const show=o=>{{i.src=o?"{b}":"{a}";g.textContent=o?"ต้นฉบับ":"{lab}"}};
+        c.addEventListener('pointerdown',()=>show(1));['pointerup','pointerleave'].forEach(e=>c.addEventListener(e,()=>show(0)));
+        </script>"""
+    components.html(css + body, height=height + 10)
+
+
 def flash(msg: str, kind: str = "success") -> None:
     st.session_state["img_msg"] = (kind, msg)
     st.cache_data.clear()
@@ -400,7 +460,7 @@ with tab_img:
             if not queue_files:
                 st.caption("อัปโหลดภาพเข้าคิวก่อน แล้วค่อยเลือกฟิลเตอร์")
             else:
-                ctl, prev = st.columns([2, 3], gap="large")
+                ctl, prev = st.columns([1, 2], gap="large")
                 with ctl:
                     st.selectbox("พรีเซ็ต", [NONE] + list(flat), key="flt_preset", on_change=load_preset,
                                  help="เลือกแล้วปรับค่าต่อได้ ค่าที่ปรับจะใช้กับภาพตอนกดปุ่มด้านล่าง")
@@ -428,11 +488,17 @@ with tab_img:
                 with prev:
                     pick = st.selectbox("ภาพตัวอย่าง", queue_files, format_func=lambda f: f.name, key="flt_sample")
                     base, _, _ = images._source_of(pick)
+                    v1, v2 = st.columns([3, 2])
+                    with v1:
+                        pv_mode = st.segmented_control(
+                            "แบบแสดงภาพ", ["big", "side", "slide"], key="flt_view", default="slide",
+                            format_func={"big": "🖼️ ภาพใหญ่", "side": "◧ ซ้าย-ขวา", "slide": "⇆ สไลด์เทียบ"}.get)
+                    with v2:
+                        pv_h = st.select_slider("ความสูงภาพ", [600, 750, 900, 1100, 1300], value=900, key="flt_h",
+                                                format_func=lambda h: f"{h}px")
                     small = ImageOps.exif_transpose(Image.open(io.BytesIO(base))).convert("RGB")
-                    small.thumbnail((700, 1000))
-                    b1, b2 = st.columns(2)
-                    b1.image(small, caption="ต้นฉบับ", use_container_width=True)
-                    b2.image(filters.render(small, params), caption=fname, use_container_width=True)
+                    small.thumbnail((1600, pv_h * 2))  # คมพอสำหรับจอความละเอียดสูง
+                    compare_view(small, filters.render(small, params), pv_mode or "slide", pv_h, fname)
                     st.caption("ฟิลเตอร์แต่งจากต้นฉบับเสมอ เปลี่ยนกี่ครั้งคุณภาพก็ไม่ลดสะสม · "
                                "ภาพที่มีลายน้ำ ระบบจะใส่ลายน้ำให้ใหม่ทับฟิลเตอร์")
                     a1, a2 = st.columns(2)
