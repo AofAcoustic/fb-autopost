@@ -120,6 +120,18 @@ python skills/page-dna-prompts/scripts/build_jobs.py prompt_sets/sunny_beach --s
 ฟิลเตอร์แต่งจากต้นฉบับเสมอ (เปลี่ยนกี่ครั้งคุณภาพไม่ลดสะสม) ใช้ร่วมกับลายน้ำได้ "เอาต้นฉบับกลับ" ถอดได้ทั้งฟิลเตอร์และลายน้ำ
 พรีเซ็ตแบบ Lightroom อ่านได้เฉพาะค่าแสง/สีหลัก ผลจึงใกล้เคียง ไม่ตรงเป๊ะ ถ้าอยากได้ตรงที่สุดให้ใช้ไฟล์ LUT (.cube)
 
+## ⚠️ โพสต์แล้วไม่มีคนเห็น: เปิดแอป Meta เป็นโหมด Live
+
+แอปที่สร้างใน developers.facebook.com เริ่มต้นเป็นโหมด **Development** โพสต์ที่ลงผ่านแอปจะเห็นแค่คนที่มีบทบาทในแอป (ตัวคุณเอง)
+ต้องสลับเป็น **Live** ก่อน:
+1. เปิด GitHub Pages ให้ repo นี้: Settings → Pages → Source: Deploy from a branch → Branch `main` โฟลเดอร์ `/docs` → Save
+2. รอ 1–2 นาที จะได้หน้า `https://aofacoustic.github.io/fb-autopost/privacy.html`
+3. developers.facebook.com → แอปของคุณ → App Settings → Basic:
+   - Privacy Policy URL: ลิงก์ข้างบน
+   - User data deletion → Data deletion instructions URL: `https://aofacoustic.github.io/fb-autopost/privacy.html#data-deletion`
+   - Category และ App icon (1024×1024) → Save
+4. สลับ App Mode เป็น **Live** (เมนู Publish หรือสวิตช์ด้านบน)
+
 ## รันอัตโนมัติด้วย GitHub Actions (เฉพาะแบบ Google Drive)
 - ปิดไว้เป็นค่าเริ่มต้น เปิดโดยตั้ง Variable `ENABLE_GITHUB_AUTOPOST` เป็น `true`
 - ใช้ **private repo** เพราะ `data/posts.json` เก็บคอมเมนต์ของคนดูไว้
