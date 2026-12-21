@@ -1,10 +1,11 @@
 anthropic>=2.21
 requests>=2.31
 python-dotenv>=1.0
-google-api-python-client>=2.100
-google-auth>=2.25
-google-auth-oauthlib>=1.2
 pillow>=10.0
 pydantic>=2
-streamlit>=1.40
+streamlit>=1.68
 openai>=1.40
+pandas>=2
+altair>=5
+numpy>=1.26
+tzdata>=2024.1

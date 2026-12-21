@@ -13,7 +13,11 @@ from __future__ import annotations
 import random
 import statistics
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
+
+# (publish time in the page timezone, engagement)
+Sample = tuple[datetime, int]
 
 # ช่วงที่คนไทยเล่น Facebook เยอะโดยทั่วไป เรียงจากสำคัญมากไปน้อย (ใช้จนกว่าจะมีข้อมูลของเพจเอง)
 DEFAULT_SLOTS = ["20:00", "12:00", "22:00", "08:00", "17:30", "15:00"]
@@ -24,21 +28,16 @@ EXPLORE_PROB = 0.25
 SHRINK = 3  # ยิ่งมาก ยิ่งต้องมีข้อมูลเยอะก่อนจะเชื่อชั่วโมงนั้น
 
 
-def engagement(stats: dict) -> int:
-    return stats["reactions"] + 2 * stats["comments"] + 3 * stats["shares"]
-
-
-def hour_scores(records: list[dict]) -> dict[int, tuple[float, int]]:
+def hour_scores(samples: Sequence[Sample]) -> dict[int, tuple[float, int]]:
     """{ชั่วโมง: (คะแนนสัมพัทธ์, จำนวนโพสต์)}  คะแนน 1.0 = เท่าค่ากลาง"""
     by_week: dict[tuple, list[int]] = defaultdict(list)
-    for r in records:
-        by_week[datetime.fromisoformat(r["publish_at_local"]).isocalendar()[:2]].append(r["engagement"])
+    for dt, eng in samples:
+        by_week[dt.isocalendar()[:2]].append(eng)
 
     rel_by_hour: dict[int, list[float]] = defaultdict(list)
-    for r in records:
-        dt = datetime.fromisoformat(r["publish_at_local"])
+    for dt, eng in samples:
         median = statistics.median(by_week[dt.isocalendar()[:2]])
-        rel_by_hour[dt.hour].append((r["engagement"] + 1) / (median + 1))
+        rel_by_hour[dt.hour].append((eng + 1) / (median + 1))
 
     return {
         h: ((sum(v) + SHRINK * 1.0) / (len(v) + SHRINK), len(v))
@@ -56,7 +55,7 @@ def _pick(hours_ranked: list[int], n: int, taken: list[int] | None = None) -> li
     return chosen
 
 
-def plan_slots(day: date, n: int, measured: list[dict]) -> list[tuple[str, str]]:
+def plan_slots(day: date, n: int, measured: Sequence[Sample]) -> list[tuple[str, str]]:
     """คืน [(HH:MM, เหตุผล)] สำหรับวันนั้น เรียงตามเวลา (ผลเดิมทุกครั้งสำหรับวันเดียวกัน)"""
     rng = random.Random(day.isoformat())
 
@@ -86,7 +85,7 @@ def plan_slots(day: date, n: int, measured: list[dict]) -> list[tuple[str, str]]
     return sorted((f"{h:02d}:{rng.randint(0, 20):02d}", reasons[h]) for h in best)
 
 
-def summary(measured: list[dict]) -> str:
+def summary(measured: Sequence[Sample]) -> str:
     if len(measured) < MIN_POSTS_TO_LEARN:
         return (f"ยังมีโพสต์ที่วัดผลได้ {len(measured)}/{MIN_POSTS_TO_LEARN} โพสต์ "
                 f"— ใช้เวลาเริ่มต้น {', '.join(sorted(DEFAULT_SLOTS))} ไปก่อน")
@@ -96,7 +95,7 @@ def summary(measured: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def next_window(now: datetime, n: int, measured: list[dict], lead=timedelta(minutes=20),
+def next_window(now: datetime, n: int, measured: Sequence[Sample], lead=timedelta(minutes=20),
                 days: int = 1) -> list[tuple[datetime, str]]:
     """เวลาที่ต้องตั้งโพสต์ในช่วง [now+lead, now+horizon]  (days=1 -> 30 ชม., days=N -> N วัน)"""
     horizon = timedelta(hours=30) if days <= 1 else timedelta(days=days)

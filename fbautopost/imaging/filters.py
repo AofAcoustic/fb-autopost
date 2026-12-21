@@ -1,22 +1,20 @@
-"""ฟิลเตอร์ภาพ: พรีเซ็ตสำเร็จรูป + ปรับแสง/สีเอง + ไฟล์ LUT (.cube)
+"""Image filters: built-in presets, manual light/colour controls, 3D LUTs (.cube) and
+imported presets (Lightroom/LightCraft .xmp/.dng/.lrtemplate, or JSON).
 
-ค่าทุกตัวเป็นตัวเลข -100..100 (exposure เป็น EV -2..2) ค่า 0 = ไม่เปลี่ยน
-LUT วางไว้ที่ luts/<ชื่อ>.cube (อัปโหลดได้ในหน้า UI)
-พรีเซ็ตที่ผู้ใช้บันทึกเอง เก็บใน data/my_presets.json
+Every control is -100..100 (exposure is EV -2..2); 0 means unchanged. ``strength`` (0-200 %)
+blends the result with the source: below 100 softens, above 100 extrapolates.
+User LUTs and presets live in :class:`FilterStore` (``data/filters``) and are shared by all pages.
 """
 from __future__ import annotations
 
 import io
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
-
-ROOT = Path(__file__).parent
-LUT_DIR = ROOT / "luts"
-MY_PRESETS = ROOT / "data" / "my_presets.json"
 
 # ค่าที่ปรับได้: ชื่อ -> (ชื่อไทย, ต่ำสุด, สูงสุด, หมวด)
 CONTROLS = {
@@ -85,50 +83,119 @@ BUILTIN = {
 }
 
 
-def all_presets() -> dict[str, dict[str, dict]]:
-    """พรีเซ็ตทั้งหมด: ของฉัน + LUT + สำเร็จรูป (ค่าที่ไม่ได้ระบุ = 0)"""
-    groups: dict[str, dict[str, dict]] = {}
-    mine = load_my_presets()
-    if mine:
-        groups["ของฉัน"] = mine
-    luts = sorted(LUT_DIR.glob("*.cube")) if LUT_DIR.exists() else []
-    if luts:
-        groups["LUT"] = {f.stem: {"lut": f.name} for f in luts}
-    groups.update(BUILTIN)
-    return {g: {n: DEFAULT | v for n, v in items.items()} for g, items in groups.items()}
 
 
-def load_my_presets() -> dict[str, dict]:
-    try:
-        return json.loads(MY_PRESETS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+class FilterStore:
+    """User LUT files and saved presets."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.lut_dir = self.root / "luts"
+        self.presets_file = self.root / "my_presets.json"
+
+    def all_presets(self) -> dict[str, dict[str, dict]]:
+        """{group: {name: full params}} — mine, LUTs, then built-ins."""
+        groups: dict[str, dict[str, dict]] = {}
+        mine = self.my_presets()
+        if mine:
+            groups["ของฉัน"] = mine
+        luts = sorted(self.lut_dir.glob("*.cube")) if self.lut_dir.exists() else []
+        if luts:
+            groups["LUT"] = {f.stem: {"lut": f.name} for f in luts}
+        groups.update(BUILTIN)
+        return {g: {n: DEFAULT | v for n, v in items.items()} for g, items in groups.items()}
+
+    def my_presets(self) -> dict[str, dict]:
+        try:
+            return json.loads(self.presets_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _write(self, presets: dict) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.presets_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(presets, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.presets_file)
+
+    def save_preset(self, name: str, params: dict) -> str:
+        mine = self.my_presets()
+        name = name.strip() or "พรีเซ็ตของฉัน"
+        mine[name] = {k: v for k, v in params.items() if v != DEFAULT.get(k)}
+        self._write(mine)
+        return name
+
+    def delete_preset(self, name: str) -> None:
+        mine = self.my_presets()
+        if mine.pop(name, None) is not None:
+            self._write(mine)
+
+    def save_lut(self, name: str, data: bytes) -> str:
+        """Store a .cube file after validating it. Returns the preset name."""
+        parse_cube(data.decode("utf-8", "replace"))
+        self.lut_dir.mkdir(parents=True, exist_ok=True)
+        stem = "".join(c for c in Path(name).stem if c.isalnum() or c in " -_()&").strip() or "lut"
+        path = self.lut_dir / f"{stem}.cube"
+        path.write_bytes(data)
+        load_lut.cache_clear()
+        return stem
+
+    def export(self) -> bytes:
+        return json.dumps(self.my_presets(), ensure_ascii=False, indent=1).encode("utf-8")
+
+    def import_file(self, filename: str, data: bytes) -> list[str]:
+        """Import a filter file. Returns "group · name" labels of the presets created."""
+        ext = Path(filename).suffix.lower().lstrip(".")
+        stem = _clean_name(Path(filename).stem)
+        if ext == "cube":
+            return [f"LUT · {self.save_lut(filename, data)}"]
+        if ext == "json":
+            obj = json.loads(data.decode("utf-8-sig"))
+            if not isinstance(obj, dict):
+                raise ValueError("ไฟล์ JSON ต้องเป็น {ชื่อ: ค่า} หรือ {ค่า}")
+            lower = {str(k).lower(): v for k, v in obj.items()}
+            presets = {stem: lower} if set(DEFAULT) & set(lower) else obj  # one preset or many
+            out = []
+            for n, vals in presets.items():
+                if isinstance(vals, dict):
+                    n = self.save_preset(_clean_name(str(n), stem), DEFAULT | clean_params(vals))
+                    out.append(f"ของฉัน · {n}")
+            if not out:
+                raise ValueError("ไม่พบค่าฟิลเตอร์ในไฟล์ JSON")
+            return out
+        if ext in ("xmp", "dng", "lrtemplate"):
+            text = data.decode("utf-8", "ignore")
+            if ext == "dng":  # DNG presets embed their XMP packet inside the image file
+                a, b = text.find("<x:xmpmeta"), text.find("</x:xmpmeta>")
+                if a < 0 or b < 0:
+                    raise ValueError("ไม่พบข้อมูลพรีเซ็ต (XMP) ในไฟล์ DNG นี้")
+                text = text[a:b]
+            name, params = parse_adobe(text)
+            if not params:
+                raise ValueError("ไม่พบค่าแสง/สีที่รองรับในไฟล์นี้")
+            return [f"ของฉัน · {self.save_preset(_clean_name(name, stem), DEFAULT | params)}"]
+        raise ValueError(f"ยังไม่รองรับไฟล์ .{ext} (รองรับ {', '.join('.' + t for t in IMPORT_TYPES)})")
 
 
-def save_my_preset(name: str, params: dict) -> None:
-    mine = load_my_presets()
-    mine[name.strip() or "พรีเซ็ตของฉัน"] = {k: v for k, v in params.items() if v != DEFAULT.get(k)}
-    MY_PRESETS.parent.mkdir(parents=True, exist_ok=True)
-    MY_PRESETS.write_text(json.dumps(mine, ensure_ascii=False, indent=1), encoding="utf-8")
+def clean_params(vals: dict) -> dict:
+    """Validate and clamp user-supplied filter values."""
+    clean: dict = {}
+    for k, v in vals.items():
+        k = str(k).lower()
+        try:
+            if k in CONTROLS:
+                _, lo, hi, _ = CONTROLS[k]
+                v = min(hi, max(lo, float(v)))
+                clean[k] = round(v, 2) if k == "exposure" else int(round(v))
+            elif k in ("bw", "strength"):
+                clean[k] = int(v)
+            elif k in ("tone", "lut"):
+                clean[k] = str(v)
+        except (TypeError, ValueError):
+            continue
+    return clean
 
 
-def delete_my_preset(name: str) -> None:
-    mine = load_my_presets()
-    mine.pop(name, None)
-    MY_PRESETS.write_text(json.dumps(mine, ensure_ascii=False, indent=1), encoding="utf-8")
-
-
-def save_lut(name: str, data: bytes) -> str:
-    """บันทึกไฟล์ .cube (ตรวจว่าอ่านได้ก่อน) คืนชื่อพรีเซ็ต"""
-    _parse_cube(data.decode("utf-8", "replace"))  # error ถ้าไฟล์เสีย
-    LUT_DIR.mkdir(parents=True, exist_ok=True)
-    stem = "".join(c for c in Path(name).stem if c.isalnum() or c in " -_()&").strip() or "lut"
-    (LUT_DIR / f"{stem}.cube").write_bytes(data)
-    _load_lut.cache_clear()
-    return stem
-
-
-def _parse_cube(text: str) -> tuple[int, list[float]]:
+def parse_cube(text: str) -> tuple[int, list[float]]:
     size, table, dmin, dmax = 0, [], [0.0] * 3, [1.0] * 3
     for line in text.splitlines():
         line = line.strip()
@@ -154,9 +221,9 @@ def _parse_cube(text: str) -> tuple[int, list[float]]:
 
 
 @lru_cache(maxsize=16)
-def _load_lut(name: str) -> ImageFilter.Color3DLUT:
-    size, table = _parse_cube((LUT_DIR / name).read_text(encoding="utf-8", errors="replace"))
-    return ImageFilter.Color3DLUT(size, table)  # .cube เรียง R เร็วสุด ตรงกับ Pillow
+def load_lut(path: Path) -> ImageFilter.Color3DLUT:
+    size, table = parse_cube(path.read_text(encoding="utf-8", errors="replace"))
+    return ImageFilter.Color3DLUT(size, table)  # .cube is R-fastest, the same order Pillow uses
 
 
 def _hex(c: str) -> np.ndarray:
@@ -197,7 +264,6 @@ def _tone_hex(hue: float, sat: float) -> str:
 
 def parse_adobe(text: str) -> tuple[str, dict]:
     """อ่านพรีเซ็ตแบบ Adobe (XMP attribute, XMP element หรือ lrtemplate) คืน (ชื่อ, ค่า)"""
-    import re
     raw: dict[str, str] = {}
     for k, v in re.findall(r'crs:(\w+)\s*=\s*"([^"]*)"', text):  # <rdf:Description crs:X="1">
         raw.setdefault(k.lower(), v)
@@ -242,66 +308,12 @@ def parse_adobe(text: str) -> tuple[str, dict]:
     return name, params
 
 
-def import_filter(filename: str, data: bytes) -> list[str]:
-    """นำเข้าไฟล์ฟิลเตอร์ คืนชื่อพรีเซ็ตที่ได้ ("หมวด · ชื่อ") — error ถ้าอ่านไม่ได้"""
-    ext = Path(filename).suffix.lower().lstrip(".")
-    stem = _clean_name(Path(filename).stem)
-    if ext == "cube":
-        return [f"LUT · {save_lut(filename, data)}"]
-    if ext == "json":
-        obj = json.loads(data.decode("utf-8-sig"))
-        if not isinstance(obj, dict):
-            raise ValueError("ไฟล์ JSON ต้องเป็น {ชื่อ: ค่า} หรือ {ค่า}")
-        known = set(DEFAULT)
-        lower = {str(k).lower(): v for k, v in obj.items()}
-        presets = {stem: lower} if known & set(lower) else obj  # ไฟล์เดียว หรือ หลายพรีเซ็ต
-        out = []
-        for n, vals in presets.items():
-            if not isinstance(vals, dict):
-                continue
-            clean = {}
-            for k, v in vals.items():
-                k = str(k).lower()
-                if k in CONTROLS:
-                    _, lo, hi, _ = CONTROLS[k]
-                    v = min(hi, max(lo, float(v)))
-                    clean[k] = round(v, 2) if k == "exposure" else int(round(v))
-                elif k in ("bw", "strength"):
-                    clean[k] = int(v)
-                elif k in ("tone", "lut"):
-                    clean[k] = str(v)
-            n = _clean_name(str(n), stem)
-            save_my_preset(n, DEFAULT | clean)
-            out.append(f"ของฉัน · {n}")
-        if not out:
-            raise ValueError("ไม่พบค่าฟิลเตอร์ในไฟล์ JSON")
-        return out
-    if ext in ("xmp", "dng", "lrtemplate"):
-        text = data.decode("utf-8", "ignore")
-        if ext == "dng":  # พรีเซ็ตแบบ DNG ฝัง XMP ไว้ในไฟล์ภาพ
-            a, b = text.find("<x:xmpmeta"), text.find("</x:xmpmeta>")
-            if a < 0 or b < 0:
-                raise ValueError("ไม่พบข้อมูลพรีเซ็ต (XMP) ในไฟล์ DNG นี้")
-            text = text[a:b]
-        name, params = parse_adobe(text)
-        if not params:
-            raise ValueError("ไม่พบค่าแสง/สีที่รองรับในไฟล์นี้")
-        n = _clean_name(name, stem)
-        save_my_preset(n, DEFAULT | params)
-        return [f"ของฉัน · {n}"]
-    raise ValueError(f"ยังไม่รองรับไฟล์ .{ext} (รองรับ {', '.join('.' + t for t in IMPORT_TYPES)})")
-
-
-def export_my_presets() -> bytes:
-    return json.dumps(load_my_presets(), ensure_ascii=False, indent=1).encode("utf-8")
-
-
 def is_identity(p: dict) -> bool:
     p = DEFAULT | p
     return all(p[k] == DEFAULT[k] for k in DEFAULT if k != "strength") or not p.get("strength")
 
 
-def render(img: Image.Image, params: dict) -> Image.Image:
+def render(img: Image.Image, params: dict, lut_dir: Path | None = None) -> Image.Image:
     """ใส่ฟิลเตอร์ให้ภาพ (PIL) คืนภาพใหม่ขนาดเท่าเดิม"""
     p = DEFAULT | params
     src = img.convert("RGB")
@@ -347,8 +359,8 @@ def render(img: Image.Image, params: dict) -> Image.Image:
                              2 * a * (1 - target) + np.sqrt(a) * (2 * target - 1))
         a = np.clip(a + (toned - a) * amt, 0, 1)
     out = Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
-    if p["lut"] and (LUT_DIR / p["lut"]).is_file():
-        out = out.filter(_load_lut(p["lut"]))
+    if p["lut"] and lut_dir is not None and (lut_dir / p["lut"]).is_file():
+        out = out.filter(load_lut(lut_dir / p["lut"]))
     a = np.asarray(out, dtype=np.float32) / 255
     if p["fade"]:
         f = p["fade"] / 100
@@ -369,8 +381,8 @@ def render(img: Image.Image, params: dict) -> Image.Image:
     return result if s == 1 else Image.blend(src, result, s)
 
 
-def render_bytes(image: bytes, params: dict) -> tuple[Image.Image, bytes | None]:
+def render_bytes(image: bytes, params: dict, lut_dir: Path | None = None) -> tuple[Image.Image, bytes | None]:
     """เปิดไฟล์ หมุนตาม EXIF แล้วใส่ฟิลเตอร์ คืน (ภาพ, โปรไฟล์สีเดิม)"""
     src = Image.open(io.BytesIO(image))
     icc = src.info.get("icc_profile")
-    return render(ImageOps.exif_transpose(src), params), icc
+    return render(ImageOps.exif_transpose(src), params, lut_dir), icc

@@ -26,5 +26,5 @@ if not exist .venv\Scripts\python.exe (
 )
 
 .venv\Scripts\python -m pip install -q --disable-pip-version-check -r requirements.txt
-.venv\Scripts\python -m streamlit run ui.py
+.venv\Scripts\python -m streamlit run app.py
 pause

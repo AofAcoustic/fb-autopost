@@ -21,4 +21,4 @@ if [ ! -x .venv/bin/python ]; then
 fi
 
 .venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt
-.venv/bin/python -m streamlit run ui.py
+.venv/bin/python -m streamlit run app.py
