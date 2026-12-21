@@ -8,6 +8,10 @@
   python autopost.py plan          # ดูเวลาโพสต์ที่ระบบเลือก (ไม่โพสต์)
   python autopost.py daily         # collect + analyze (สัปดาห์ละครั้ง) + schedule  <- ใช้ตัวนี้ตั้งรันทุกวัน
   เติม --dry-run กับ schedule/daily เพื่อดูว่าจะทำอะไรโดยไม่โพสต์และไม่ย้ายไฟล์
+
+หลายเพจ (โปรไฟล์ในโฟลเดอร์ profiles/):
+  python autopost.py daily --profile <ชื่อโฟลเดอร์>   # ทำเฉพาะเพจนี้
+  python autopost.py daily --all                     # ทำทีละเพจจนครบทุกเพจ
 """
 
 from __future__ import annotations
@@ -21,26 +25,48 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
-import timing  # noqa: E402  (โหลด .env ก่อน import โมดูลที่อ่าน env)
+import profiles  # noqa: E402  (โหลด .env ก่อน import โมดูลที่อ่าน env)
+import timing  # noqa: E402
 
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Bangkok"))
-LOG_PATH = Path(os.getenv("POST_LOG", "data/posts.json"))
-POSTS_PER_DAY = int(os.getenv("POSTS_PER_DAY", "5"))
-SCHEDULE_DAYS = max(1, min(28, int(os.getenv("SCHEDULE_DAYS", "1"))))  # ตั้งโพสต์ล่วงหน้ากี่วัน (Facebook ได้ไม่เกิน 30 วัน)
-AI_DISCLOSURE = os.getenv("AI_DISCLOSURE", "#AIart #AIgenerated").strip()
+
+
+# ค่าของเพจ อ่านทุกครั้งที่ใช้ (เปลี่ยนเพจในหน้า UI แล้วมีผลทันที)
+def _int(key: str, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(os.getenv(key, str(default)))))
+    except ValueError:
+        return default
+
+
+def log_path() -> Path:
+    return Path(os.getenv("POST_LOG") or "data/posts.json")
+
+
+def insights_path() -> Path:
+    return Path(os.getenv("INSIGHTS_FILE") or "insights.md")
+
+
+def posts_per_day() -> int:
+    return _int("POSTS_PER_DAY", 5, 1, 24)
+
+
+def schedule_days() -> int:
+    """ตั้งโพสต์ล่วงหน้ากี่วัน (Facebook ได้ไม่เกิน 30 วัน)"""
+    return _int("SCHEDULE_DAYS", 1, 1, 28)
+
+
+def disclosure() -> str:
+    return os.getenv("AI_DISCLOSURE", "#AIart #AIgenerated").strip()
 
 
 def with_disclosure(caption: str) -> str:
     """ต่อป้าย AI ท้ายแคปชัน: ถ้าบรรทัดสุดท้ายเป็นแฮชแท็กอยู่แล้ว ใส่ต่อในบรรทัดเดียวกัน"""
-    caption = caption.rstrip()
-    if not AI_DISCLOSURE:
+    caption, tag_line = caption.rstrip(), disclosure()
+    if not tag_line:
         return caption
     have = {w.lower() for w in caption.split()}
-    tags = " ".join(t for t in AI_DISCLOSURE.split() if t.lower() not in have)
+    tags = " ".join(t for t in tag_line.split() if t.lower() not in have)
     if not tags:
         return caption
     last = caption.rsplit("\n", 1)[-1].split()
@@ -56,14 +82,16 @@ MIN_POSTS_TO_ANALYZE = 10
 
 # ---------- บันทึกโพสต์ ----------
 def load_log() -> list[dict]:
-    return json.loads(LOG_PATH.read_text(encoding="utf-8")) if LOG_PATH.exists() else []
+    p = log_path()
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
 
 
 def save_log(log: list[dict]) -> None:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = LOG_PATH.with_suffix(".tmp")
+    p = log_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(LOG_PATH)
+    tmp.replace(p)
 
 
 def now() -> datetime:
@@ -103,6 +131,39 @@ def clear_history() -> tuple[int, int]:
     save_log(log)
     upcoming = sum(datetime.fromisoformat(r["publish_at_local"]) > t for r in targets)
     return len(targets), upcoming
+
+
+def record_key(r: dict) -> str:
+    return r.get("photo_id") or r.get("post_id") or f"{r.get('filename')}@{r.get('publish_at_local')}"
+
+
+def delete_posts(keys: list[str], back_to_queue: bool = True) -> tuple[int, list[str]]:
+    """ลบโพสต์บน Facebook (โพสต์แล้วหรือที่ตั้งเวลาไว้) แล้วเอาออกจากบันทึก
+    back_to_queue = ย้ายภาพจาก Archive กลับเข้าคิวเพื่อโพสต์ใหม่ได้
+    คืน (จำนวนที่ลบสำเร็จ, ข้อความ error)"""
+    import facebook
+    import images
+
+    log, keys_set = load_log(), set(keys)
+    keep, done, errors = [], 0, []
+    for r in log:
+        if record_key(r) not in keys_set:
+            keep.append(r)
+            continue
+        try:
+            for oid in dict.fromkeys(i for i in (r.get("post_id"), r.get("photo_id")) if i):
+                facebook.delete(oid)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{r.get('filename')}: {e}")
+            keep.append(r)
+            continue
+        done += 1
+        if back_to_queue and str(r.get("drive_file_id", "")).startswith("local:"):
+            src = images.archive_dir() / (r.get("archived_as") or r.get("filename", ""))
+            if src.is_file():
+                images.back_to_inbox(src)
+    save_log(keep)
+    return done, errors
 
 
 # ---------- schedule ----------
@@ -152,7 +213,7 @@ def cmd_schedule(dry_run: bool) -> None:
     import watermark
 
     log = drop_deleted(load_log())
-    slots = timing.next_window(now(), POSTS_PER_DAY, measured(log), days=SCHEDULE_DAYS)
+    slots = timing.next_window(now(), posts_per_day(), measured(log), days=schedule_days())
     taken = [datetime.fromisoformat(r["publish_at_local"]) for r in active(log)]
     slots = [(dt, why) for dt, why in slots
              if all(abs(dt - t) > timedelta(minutes=45) for t in taken)]
@@ -226,7 +287,9 @@ def cmd_schedule(dry_run: bool) -> None:
         })
         save_log(log)  # บันทึกก่อนย้ายไฟล์ จะได้ไม่โพสต์รูปซ้ำแม้ย้ายไม่สำเร็จ
         try:
-            images.archive(f["id"])
+            if archived := images.archive(f["id"]):
+                log[-1]["archived_as"] = archived
+                save_log(log)
         except Exception as e:  # noqa: BLE001
             print(f"⚠️ ตั้งโพสต์แล้วแต่ย้ายไป Archive ไม่สำเร็จ: {e}", flush=True)
         print(f"✅ ตั้งเวลาแล้ว (photo_id={fb.get('id')})")
@@ -256,13 +319,11 @@ def cmd_collect() -> None:
 
 
 # ---------- analyze ----------
-INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
-
-
 def insights_age() -> timedelta:
-    if not INSIGHTS_PATH.exists():
+    p = insights_path()
+    if not p.exists():
         return timedelta.max
-    return now() - datetime.fromtimestamp(INSIGHTS_PATH.stat().st_mtime, TZ)
+    return now() - datetime.fromtimestamp(p.stat().st_mtime, TZ)
 
 
 def cmd_analyze() -> None:
@@ -273,18 +334,19 @@ def cmd_analyze() -> None:
         print(f"ยังมีโพสต์ที่วัดผลได้แค่ {len(data)} โพสต์ (ต้องการ {MIN_POSTS_TO_ANALYZE}) — ข้ามการวิเคราะห์")
         return
     report = ai.analyze(data)
-    INSIGHTS_PATH.write_text(
+    insights_path().parent.mkdir(parents=True, exist_ok=True)
+    insights_path().write_text(
         f"# สิ่งที่คนดูชอบ (อัปเดต {now():%Y-%m-%d}, จาก {len(data)} โพสต์)\n\n{report}\n\n"
         f"## ช่วงเวลาโพสต์ (คำนวณจากยอดจริง)\n{timing.summary(data)}\n",
         encoding="utf-8",
     )
-    print(f"เขียน {INSIGHTS_PATH} แล้ว")
+    print(f"เขียน {insights_path()} แล้ว")
 
 
 def cmd_plan() -> None:
     data = measured(load_log())
     print(timing.summary(data), "\n")
-    for dt, why in timing.next_window(now(), POSTS_PER_DAY, data, days=SCHEDULE_DAYS):
+    for dt, why in timing.next_window(now(), posts_per_day(), data, days=schedule_days()):
         print(f"{dt:%Y-%m-%d %H:%M}  ({why})")
 
 
@@ -293,7 +355,28 @@ def main() -> None:
     p.add_argument("command", choices=["drive-login", "schedule", "collect", "analyze", "plan", "daily",
                                            "clear-history"])
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--profile", help="ชื่อโฟลเดอร์โปรไฟล์เพจใน profiles/")
+    p.add_argument("--all", action="store_true", help="ทำทุกเพจ")
     a = p.parse_args()
+
+    slugs = profiles.all_slugs()  # ไม่มีโปรไฟล์ = ทำงานแบบเดิม (เพจเดียว ค่าใน .env) เช่นบน GitHub Actions
+    if a.all and slugs:
+        import subprocess
+        failed = 0
+        for slug in slugs:
+            print(f"\n########## {profiles.display_name(slug)} ##########", flush=True)
+            rc = subprocess.run([sys.executable, __file__, a.command, "--profile", slug,
+                                 *(["--dry-run"] if a.dry_run else [])]).returncode
+            failed += rc != 0
+        sys.exit(1 if failed else 0)
+    if a.profile:
+        if a.profile not in slugs:
+            sys.exit(f"ไม่มีโปรไฟล์ {a.profile} (มี: {', '.join(slugs) or '-'})")
+        profiles.activate(a.profile)
+    elif slugs:
+        if len(slugs) > 1 and a.command != "drive-login":
+            sys.exit(f"มีหลายเพจ ระบุ --profile <ชื่อ> หรือ --all (มี: {', '.join(slugs)})")
+        profiles.activate(slugs[0])
 
     if a.command == "drive-login":
         import drive

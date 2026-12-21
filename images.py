@@ -70,12 +70,13 @@ def reject(file_id: str) -> str | None:
     return str(_move(_local_path(file_id), rejected_dir()))
 
 
-def archive(file_id: str) -> None:
+def archive(file_id: str) -> str | None:
+    """ย้ายรูปไป Archive คืนชื่อไฟล์ใน Archive (None ถ้าเป็น Google Drive)"""
     if not file_id.startswith("local:"):
         import drive
         drive.move_to_archive(file_id)
-        return
-    _move(_local_path(file_id), archive_dir())
+        return None
+    return _move(_local_path(file_id), archive_dir()).name
 
 
 def _move(src: Path, dest_dir: Path) -> Path:

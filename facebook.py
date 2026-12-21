@@ -80,6 +80,19 @@ def exists(object_id: str) -> bool | None:
     return None
 
 
+def delete(object_id: str) -> bool:
+    """ลบโพสต์/รูปบนเพจ (รวมโพสต์ที่ตั้งเวลาไว้) คืน True ถ้าลบแล้วหรือไม่มีอยู่แล้ว"""
+    r = requests.delete(f"{GRAPH}/{object_id}",
+                        params={"access_token": os.environ["FB_PAGE_TOKEN"]}, timeout=30)
+    try:
+        _check(r)
+        return True
+    except FacebookError:
+        if exists(object_id) is False:  # ถูกลบไปก่อนแล้ว
+            return True
+        raise
+
+
 def get_stats(object_id: str, is_post: bool = True, comment_limit: int = 25) -> dict:
     """ยอด reaction / comment / share และข้อความคอมเมนต์ (shares มีเฉพาะ object ที่เป็นโพสต์)"""
     fields = (

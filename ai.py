@@ -17,8 +17,17 @@ from pydantic import BaseModel, Field
 MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 ROOT = Path(__file__).parent
 STYLE_PATH = ROOT / "style.md"              # สไตล์เริ่มต้น (มากับโค้ด)
-STYLE_LOCAL_PATH = ROOT / "style.local.md"  # สไตล์ที่ผู้ใช้แก้เอง (ไม่ขึ้น GitHub) ใช้ก่อนถ้ามี
-INSIGHTS_PATH = Path(os.getenv("INSIGHTS_FILE", "insights.md"))
+STYLE_LOCAL_PATH = ROOT / "style.local.md"  # สไตล์ที่ผู้ใช้แก้เอง (แบบเพจเดียว) ใช้ก่อนถ้ามี
+
+
+def style_path() -> Path:
+    """ไฟล์สไตล์ของเพจที่เลือกอยู่ (โปรไฟล์) หรือ style.local.md แบบเดิม"""
+    p = os.getenv("STYLE_FILE")
+    return Path(p) if p else STYLE_LOCAL_PATH
+
+
+def insights_path() -> Path:
+    return Path(os.getenv("INSIGHTS_FILE") or "insights.md")
 FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
 XAI_BASE_URL = "https://api.x.ai/v1"
@@ -110,8 +119,8 @@ CAPTION_ASK = "เขียนแคปชันและติดแท็ก�
 
 def caption_system() -> str:
     return CAPTION_SYSTEM.format(
-        style=_read(STYLE_LOCAL_PATH) or _read(STYLE_PATH) or "playful, sweet, short",
-        insights=_read(INSIGHTS_PATH) or "(ยังไม่มีข้อมูล)",
+        style=_read(style_path()) or _read(STYLE_PATH) or "playful, sweet, short",
+        insights=_read(insights_path()) or "(ยังไม่มีข้อมูล)",
         lang=os.getenv("POST_LANGUAGE", "English"),
     )
 
