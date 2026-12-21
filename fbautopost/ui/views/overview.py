@@ -36,7 +36,7 @@ def set_auto(page_id: str) -> None:
 
 
 def render() -> None:
-    ui.hero("📸", "fb-autopost", "หลายเพจ · คลังภาพ · ลายน้ำ/ฟิลเตอร์ · AI เขียนแคปชัน · "
+    ui.hero("📸", "FB AutoPose", "หลายเพจ · คลังภาพ · ลายน้ำ/ฟิลเตอร์ · AI เขียนแคปชัน · "
             "ตั้งเวลาโพสต์ช่วงที่คนดูเยอะที่สุด · เรียนรู้จากยอดจริง")
     state.show_flash()
     ctx = state.app()

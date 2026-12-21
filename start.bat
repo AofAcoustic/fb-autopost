@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title fb-autopost
+title FB AutoPose
 
 where git >nul 2>nul
 if not errorlevel 1 (
@@ -10,13 +10,13 @@ if not errorlevel 1 (
   if errorlevel 1 (
     copy /y style.md style.backup.md >nul
     git checkout -- style.md
-    echo [fb-autopost] Your old style.md was saved as style.backup.md
+    echo [FB AutoPose] Your old style.md was saved as style.backup.md
   )
   git pull --ff-only -q
 )
 
 if not exist .venv\Scripts\python.exe (
-  echo [fb-autopost] First run: installing, please wait...
+  echo [FB AutoPose] First run: installing, please wait...
   python -m venv .venv
   if errorlevel 1 (
     echo Python not found. Install it from https://www.python.org/downloads/ and tick "Add Python to PATH".

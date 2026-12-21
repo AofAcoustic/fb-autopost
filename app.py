@@ -4,7 +4,7 @@ import streamlit as st
 from fbautopost.ui import components, sidebar, state
 from fbautopost.ui.views import activity, captions, library, overview, page_settings, posts, system
 
-st.set_page_config(page_title="fb-autopost", page_icon="📸", layout="wide")
+st.set_page_config(page_title="FB AutoPose", page_icon="📸", layout="wide")
 components.style()
 state.run_migration()
 state.worker()
