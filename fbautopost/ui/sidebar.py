@@ -4,41 +4,29 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import workflows
-from ..ai import default_style
 from ..models import PROVIDERS, Page
 from ..worker import heartbeat_age
-from . import state
+from . import connect, state
 
 
-def create_page(name: str, copy_from: Page | None, **fb) -> Page:
-    ctx = state.app()
-    settings = None
-    style = default_style()
-    if copy_from:
-        settings = copy_from.settings.model_copy(deep=True)
-        settings.automation.enabled = False
-        settings.folders = {}
-        style = copy_from.style
-    page = ctx.repo.create_page(name, settings=settings, style=style, **fb)
-    if copy_from and ctx.library(copy_from).logo.is_file():
-        ctx.library(page).logo.write_bytes(ctx.library(copy_from).logo.read_bytes())
-    return page
-
-
-@st.dialog("➕ เพิ่มเพจ")
+@st.dialog("➕ เพิ่มเพจ", width="large")
 def add_page_dialog() -> None:
-    all_pages = state.pages()
-    with st.form("f_new_page", border=False):
-        name = st.text_input("ชื่อเพจ", placeholder="เช่น Beach Babes")
-        copy = st.selectbox("คัดลอกสไตล์และการตั้งค่าจาก", [None] + all_pages,
-                            format_func=lambda p: "— เริ่มใหม่ —" if p is None else p.name,
-                            help="คัดลอกสไตล์แคปชัน ลายน้ำ จำนวนโพสต์/วัน และ AI ที่ใช้ (ไม่คัดลอกเพจ Facebook และภาพ)")
-        if st.form_submit_button("สร้าง", type="primary", icon=":material/add:"):
-            page = create_page(name, copy)
-            state.select_page(page.id)
-            state.flash(f"สร้างเพจ {page.name} แล้ว — เชื่อม Facebook ที่หน้า ตั้งค่าเพจ")
-            st.rerun()
-    st.caption("มีหลายเพจใน Facebook? เพิ่มทีเดียวทุกเพจได้ที่หน้า ตั้งค่าระบบ → Facebook")
+    st.caption("กรอก token ครั้งเดียว ได้รายชื่อทุกเพจที่คุณดูแล แล้วเลือกเพจที่จะเพิ่ม แต่ละเพจจะเชื่อมกับ Facebook ให้เลย")
+    connect.add_pages("dialog")
+    with st.expander("เพิ่มแค่ชื่อไว้ก่อน (เชื่อม Facebook ทีหลัง)"):
+        with st.form("f_new_page", border=False):
+            name = st.text_input("ชื่อเพจ", placeholder="เช่น Beach Babes")
+            copy = connect.copy_select("copy_blank")
+            if st.form_submit_button("สร้าง", icon=":material/add:"):
+                page = connect.create_page(name, copy)
+                state.select_page(page.id)
+                state.flash(f"สร้างเพจ {page.name} แล้ว — กด เชื่อมต่อ Facebook ที่แถบซ้ายเมื่อพร้อม")
+                st.rerun()
+
+
+@st.dialog("🔗 เชื่อมต่อ Facebook", width="large")
+def connect_dialog(page: Page) -> None:
+    connect.connect_page(page)
 
 
 def problems(page: Page) -> list[str]:
@@ -72,6 +60,9 @@ def render() -> Page | None:
         issues = problems(page)
         if issues:
             st.warning(" · ".join(issues))
+        if not page.connected and st.button("เชื่อมต่อ Facebook", icon=":material/link:", type="primary",
+                                            width="stretch"):
+            connect_dialog(page)
 
         st.markdown("### 🎛️ สั่งงานเพจนี้")
         dry = st.toggle("ทดลองเท่านั้น", value=True, key="dry_run",

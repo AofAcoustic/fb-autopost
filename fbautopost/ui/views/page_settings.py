@@ -3,12 +3,9 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ...ai import api_error
-from ...facebook import FacebookClient
 from ...models import FOLDERS, PROVIDERS, Page
 from .. import components as ui
-from .. import state
-from .system import fb_fetch_form
+from .. import connect, state
 
 LANGS = ["English", "ไทย"]
 FOLDER_NAMES = {"inbox": "คิวรอโพสต์ (inbox)", "archive": "โพสต์แล้ว (archive)",
@@ -41,33 +38,9 @@ def render(page: Page | None) -> None:
 
     with st.expander(("✅ " if page.connected else "❌ ") + "2. เพจ Facebook"
                      + (f" — ID {page.fb_page_id}" if page.connected else ""), expanded=not page.connected):
-        found = st.session_state.get("fb_pages")
-        if not found:
-            st.caption("ถ้าเคยกด 'หาเพจของฉัน' ที่หน้า ตั้งค่าระบบ แล้ว รายชื่อเพจจะขึ้นตรงนี้ให้เลือกเลย")
-            fb_fetch_form("f_fb_page")
-        if found == []:
-            st.warning("ไม่พบเพจ — ตอน Generate Access Token ต้องเลือกให้สิทธิ์กับเพจด้วย")
-        elif found:
-            taken = {p.fb_page_id: p for p in state.pages() if p.fb_page_id}
-            choice = st.selectbox("เลือกเพจ Facebook สำหรับเพจนี้", found,
-                                  format_func=lambda p: f"{p['name']} ({p['id']})"
-                                  + (f" — ใช้กับ {taken[p['id']].name} อยู่"
-                                     if p["id"] in taken and taken[p["id"]].id != page.id else ""))
-            if st.button("ใช้เพจนี้", type="primary", icon=":material/link:"):
-                upd = {"fb_page_id": choice["id"], "fb_token": choice["access_token"]}
-                if page.name in ("เพจใหม่", "เพจหลัก"):
-                    upd["name"] = choice["name"]
-                ctx.repo.update_page(page.id, **upd)
-                state.done(f"เชื่อมเพจ {choice['name']} แล้ว")
         if page.connected and st.button("ทดสอบการเชื่อมต่อ", icon=":material/science:"):
-            try:
-                fb = FacebookClient(page.fb_page_id, page.fb_token, ctx.settings.graph_version)
-                missing = fb.missing_scopes()
-                st.success(f"เชื่อมต่อเพจ **{fb.page_name()}** ได้ ✅")
-                if missing:
-                    st.warning(f"token ยังไม่มีสิทธิ์: {', '.join(sorted(missing))}")
-            except Exception as e:  # noqa: BLE001
-                st.error(f"เชื่อมต่อไม่ได้: {api_error(e)}")
+            connect.test_connection(page)
+        connect.connect_page(page)
 
     with st.expander(f"3. AI และแคปชัน — ใช้ {PROVIDERS[s.ai_provider]}"):
         with st.form("f_ai"):
