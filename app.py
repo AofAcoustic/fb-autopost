@@ -6,6 +6,7 @@ from fbautopost.ui.views import activity, captions, library, overview, page_sett
 
 st.set_page_config(page_title="FB AutoPose", page_icon="📸", layout="wide")
 components.style()
+components.lightbox()
 state.run_migration()
 state.worker()
 page = sidebar.render()

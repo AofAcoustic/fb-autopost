@@ -34,8 +34,17 @@ CSS = """
 """
 
 
+_lightbox = st.components.v2.component(
+    "fb_lightbox", js=(Path(__file__).parent / "lightbox.js").read_text(encoding="utf-8"))
+
+
 def style() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+def lightbox() -> None:
+    """Every picture in the app opens in a zoomable popup when clicked (see lightbox.js)."""
+    _lightbox(key="fb_lightbox")
 
 
 def hero(icon: str, title: str, subtitle: str) -> None:
@@ -104,10 +113,10 @@ def compare_view(before: Image.Image, after: Image.Image, mode: str, height: int
     body{margin:0;font-family:'Prompt',sans-serif;color:#555}
     .wrap{display:flex;justify-content:center;gap:10px;height:%dpx}
     .pane{position:relative;display:flex;flex-direction:column;align-items:center;min-width:0}
-    .pane img{max-height:calc(%dpx - 26px);max-width:100%%;border-radius:12px;display:block}
+    .pane img{max-height:calc(%dpx - 34px);max-width:100%%;border-radius:12px;display:block}
     .cap{font-size:13px;margin-top:6px}
-    .cmp{position:relative;display:inline-block;max-height:calc(%dpx - 26px);user-select:none;touch-action:none}
-    .cmp img{display:block;max-height:calc(%dpx - 26px);max-width:100%%;border-radius:12px}
+    .cmp{position:relative;display:inline-block;max-height:calc(%dpx - 34px);user-select:none;touch-action:none}
+    .cmp img{display:block;max-height:calc(%dpx - 34px);max-width:100%%;border-radius:12px}
     .cmp .top{position:absolute;inset:0;width:100%%;height:100%%;clip-path:inset(0 0 0 50%%)}
     .bar{position:absolute;top:0;bottom:0;left:50%%;width:3px;background:#fff;box-shadow:0 0 6px #0008;transform:translateX(-50%%);pointer-events:none}
     .knob{position:absolute;top:50%%;left:50%%;width:38px;height:38px;border-radius:50%%;background:#E0457B;color:#fff;
@@ -115,16 +124,22 @@ def compare_view(before: Image.Image, after: Image.Image, mode: str, height: int
           box-shadow:0 2px 8px #0006;pointer-events:none}
     .tag{position:absolute;top:10px;padding:3px 10px;border-radius:99px;background:#0007;color:#fff;font-size:12px;pointer-events:none}
     .hold{cursor:pointer}
+    .side img{cursor:zoom-in}
+    .zoom{border:1px solid #E0457B;border-radius:99px;background:#fff;color:#E0457B;font:inherit;padding:1px 12px;
+          margin-left:8px;cursor:pointer}
+    .zoom:hover{background:#E0457B;color:#fff}
     </style>""" % ((height,) * 4)
+    popup = "<script>const pop=s=>window.parent.postMessage({fbLightbox:s},'*');</script>"
+    zoom = """<button class="zoom" onclick="pop(document.getElementById('%s').src)">🔍 %s</button>"""
     if mode == "side":
-        body = (f'<div class="wrap"><div class="pane"><img src="{b}"><div class="cap">ต้นฉบับ</div></div>'
+        body = (f'<div class="wrap side" onclick="if(event.target.tagName===\'IMG\')pop(event.target.src)"><div class="pane"><img src="{b}"><div class="cap">ต้นฉบับ · คลิกภาพเพื่อขยาย</div></div>'
                 f'<div class="pane"><img src="{a}"><div class="cap">{lab}</div></div></div>')
     elif mode == "slide":
         body = f"""<div class="wrap"><div class="pane"><div class="cmp" id="c">
-          <img src="{b}" draggable="false"><img class="top" id="t" src="{a}" draggable="false">
+          <img id="o" src="{b}" draggable="false"><img class="top" id="t" src="{a}" draggable="false">
           <div class="bar" id="bar"></div><div class="knob" id="k">⇆</div>
           <div class="tag" style="left:10px">ต้นฉบับ</div><div class="tag" style="right:10px">{lab}</div></div>
-          <div class="cap">ลากเส้นกลางภาพไปซ้าย-ขวาเพื่อเทียบ</div></div></div>
+          <div class="cap">ลากเส้นกลางภาพเพื่อเทียบ{zoom % ("o", "ต้นฉบับ")}{zoom % ("t", "ภาพที่แต่ง")}</div></div></div>
         <script>
         const c=document.getElementById('c'),t=document.getElementById('t'),bar=document.getElementById('bar'),k=document.getElementById('k');
         let drag=false;
@@ -138,13 +153,13 @@ def compare_view(before: Image.Image, after: Image.Image, mode: str, height: int
     else:
         body = f"""<div class="wrap"><div class="pane"><div class="cmp hold" id="c">
           <img id="i" src="{a}" draggable="false"><div class="tag" style="left:10px" id="g">{lab}</div></div>
-          <div class="cap">กดค้างที่ภาพเพื่อดูต้นฉบับ</div></div></div>
+          <div class="cap">กดค้างที่ภาพเพื่อดูต้นฉบับ{zoom % ("i", "ขยายภาพ")}</div></div></div>
         <script>
         const c=document.getElementById('c'),i=document.getElementById('i'),g=document.getElementById('g');
         const show=o=>{{i.src=o?"{b}":"{a}";g.textContent=o?"ต้นฉบับ":"{lab}"}};
         c.addEventListener('pointerdown',()=>show(1));['pointerup','pointerleave'].forEach(e=>c.addEventListener(e,()=>show(0)));
         </script>"""
-    st.iframe(css + body, height=height + 10)
+    st.iframe(css + popup + body, height=height + 10)
 
 
 # ---------------------------------------------------------------- misc
