@@ -51,13 +51,14 @@ def need_page(page) -> bool:
 
 
 # ---------------------------------------------------------------- images
-@st.cache_data(show_spinner=False, max_entries=600)
-def thumb(path: str, mtime: float, size: int = 420) -> bytes:
-    """Small JPEG preview, cached by modification time."""
+@st.cache_data(show_spinner=False, max_entries=200)
+def thumb(path: str, mtime: float, size: int = 1440) -> bytes:
+    """JPEG preview, cached by modification time. Large enough to stay sharp in fullscreen,
+    which shows this same file; never enlarged beyond the source."""
     img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
-    img.thumbnail((size, size * 2))
+    img.thumbnail((size, size * 3 // 2), Image.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=82)
+    img.save(buf, format="JPEG", quality=90, subsampling=0)
     return buf.getvalue()
 
 
@@ -68,7 +69,7 @@ def show_thumb(f: Path) -> None:
         st.caption("เปิดภาพไม่ได้")
 
 
-def gallery(files: list[Path], key: str, actions=None, per_row: int = 5, page: int = 20,
+def gallery(files: list[Path], key: str, actions=None, per_row: int = 4, page: int = 20,
             label=lambda i, f: f"`{f.name}`") -> None:
     """Cards with a thumbnail, a label and optional per-card buttons ``actions(i, f)``."""
     if not files:
@@ -92,7 +93,7 @@ def gallery(files: list[Path], key: str, actions=None, per_row: int = 5, page: i
 
 def _b64(img: Image.Image) -> str:
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=90)
+    img.save(buf, "JPEG", quality=95, subsampling=0)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 

@@ -163,7 +163,7 @@ def _watermark_settings(page, lib, wm, queue, marked) -> None:
                 st.info("ใส่ข้อความหรือโลโก้แล้วกดบันทึก จะเห็นตัวอย่างตรงนี้")
             elif sample:
                 try:
-                    st.image(wm.apply(ui.thumb(str(sample), sample.stat().st_mtime, 900)),
+                    st.image(wm.apply(ui.thumb(str(sample), sample.stat().st_mtime)),
                              caption=f"ตัวอย่าง: {sample.name}", width="stretch")
                 except Exception as e:  # noqa: BLE001
                     st.warning(f"ทำตัวอย่างไม่ได้: {e}")
@@ -230,7 +230,7 @@ def _filters(lib, wm, queue) -> None:
             height = v2.select_slider("ความสูงภาพ", [600, 750, 900, 1100, 1300], value=900, key="flt_h",
                                       format_func=lambda h: f"{h}px")
             small = ImageOps.exif_transpose(Image.open(io.BytesIO(base))).convert("RGB")
-            small.thumbnail((1600, height * 2))  # sharp enough for high-DPI screens
+            small.thumbnail((2048, height * 2), Image.LANCZOS)  # sharp enough for high-DPI screens
             ui.compare_view(small, filters.render(small, params, store.lut_dir), mode or "slide", height, fname)
             st.caption("ฟิลเตอร์แต่งจากต้นฉบับเสมอ เปลี่ยนกี่ครั้งคุณภาพก็ไม่ลดสะสม · "
                        "ภาพที่มีลายน้ำ ระบบจะใส่ลายน้ำให้ใหม่ทับฟิลเตอร์")
